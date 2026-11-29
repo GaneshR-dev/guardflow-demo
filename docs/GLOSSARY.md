@@ -19,6 +19,10 @@ The old app (`attendance-app.js`) does not change. Each screen gets these words 
 | Available | On Attendance: guards with no check-in today who are not listed under a shift. | free, idle |
 | 2nd shift today | Tag on the second check-in of a guard on the same day ("2nd shift" in a report of a past day). | double shift, overtime |
 | No shift | A check-in from before the shifts were set. It has no shift. | — |
+| Late | Amber tag on a check-in after the check-in buffer, but at or before the shift end. | delayed, tardy |
+| Billed | The times that the client pays for, for example "Billed 8:00 pm – 8:00 am". An on-time check-in is billed from the shift start. A check-out is billed up to the shift end. | charged, invoiced |
+| Check-in buffer | Company rule: the minutes around the shift start in which a check-in is on time (Off, 15, 30, 45, 60). | grace time |
+| Check-out buffer | Company rule: the minutes after the shift end in which a check-out is allowed (Off, 15, 30, 45, 60). | grace time |
 | Check in (verb) | Record that a guard started work at a site. | clock in, sign in |
 | Check-in (noun) | The record of a guard who started work. | — |
 | Check out (verb) | Record that a guard finished work at a site. | clock out, sign out |

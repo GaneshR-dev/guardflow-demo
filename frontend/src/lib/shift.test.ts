@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'vitest';
 import {
   addDay,
+  billedText,
   checkoutNextDay,
   clock,
   endsNextDay,
@@ -60,6 +61,17 @@ describe('shiftProblem and the check-out day', () => {
     expect(shiftProblem(null, '09:00', '23:00')).toBeNull();
   });
 
+  test('the check-out buffer moves the limit: at the end + buffer is fine, one minute later is not', () => {
+    const s = shiftFor(DAY_SHIFT, '09:00');
+    expect(shiftProblem(s, '09:00', '18:15', 15)).toBeNull();
+    expect(shiftProblem(s, '09:00', '18:16', 15)).toBe('check_out_after_end');
+    const n = shiftFor(NIGHT, '22:05');
+    expect(shiftProblem(n, '22:05', '07:00', 60)).toBeNull();
+    expect(shiftProblem(n, '22:05', '07:01', 60)).toBe('check_out_after_end');
+    // The buffer does not change the check-in rule.
+    expect(shiftProblem(shiftFor(DAY_SHIFT, '18:30'), '18:30', '', 60)).toBe('check_in_after_end');
+  });
+
   test('helpers', () => {
     expect(clock(-120)).toBe('22:00');
     expect(clock(1800)).toBe('06:00');
@@ -90,5 +102,28 @@ describe('shiftRowsProblem', () => {
     ]);
     expect(endsNextDay('22:00', '06:00')).toBe(true);
     expect(endsNextDay('09:00', '18:00')).toBe(false);
+  });
+});
+
+describe('billedText', () => {
+  // 8:15 pm and 8:00 am IST.
+  const IN = '2026-11-17T14:45:00Z';
+  const OUT = '2026-11-18T02:30:00Z';
+  test('null when the billed times are the same as the real times, or not known', () => {
+    expect(billedText({ check_in: IN, check_out: OUT, billed_check_in: IN, billed_check_out: OUT })).toBeNull();
+    expect(billedText({ check_in: IN, check_out: OUT })).toBeNull();
+    expect(billedText({ check_in: null, check_out: null, billed_check_in: null })).toBeNull();
+  });
+  test('a different billed check-in or check-out', () => {
+    const start = '2026-11-17T14:30:00Z';
+    expect(billedText({ check_in: IN, check_out: OUT, billed_check_in: start, billed_check_out: OUT })).toBe(
+      'Billed 8:00 pm – 8:00 am',
+    );
+    expect(
+      billedText({ check_in: IN, check_out: '2026-11-18T03:00:00Z', billed_check_in: IN, billed_check_out: OUT }),
+    ).toBe('Billed 8:15 pm – 8:00 am');
+    expect(billedText({ check_in: IN, check_out: null, billed_check_in: start, billed_check_out: null })).toBe(
+      'Billed from 8:00 pm',
+    );
   });
 });

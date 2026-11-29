@@ -8,7 +8,8 @@ import { Textarea } from '@/components/ui/textarea';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { fmtShift, fmtShortDay, locationShifts, shiftLabel, toHHMM } from '@/lib/format';
-import { addDay, checkoutNextDay, shiftFor, shiftProblem } from '@/lib/shift';
+import { checkoutBuffer, useAttendanceRules } from '@/lib/rules';
+import { addDay, checkoutNextDay, clock, minutes, shiftFor, shiftProblem } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import type { AttendanceRecord, Location } from '@/types/api';
 import { useSingleSubmit } from '@/lib/useSingleSubmit';
@@ -18,6 +19,9 @@ interface Props {
   // The site with its shift times. The shift fills the check-out time and limits it.
   site: Location;
   day: string;
+  // The check-out buffer in minutes (issue #46), when the attendance answer has it. Else the sheet
+  // reads Settings › Attendance rules.
+  checkoutBuffer?: number;
   onClose: () => void;
   onSaved: () => void;
 }
@@ -27,7 +31,7 @@ const FIELD = 'h-12 rounded-xl border-line bg-field px-3.5 text-base';
 // Admin only: correct the check-in and check-out times of a record (IST). The app fills the check-out
 // time from the shift and works out the check-out date, so the admin types as little as possible. The
 // server checks the same shift rule again and saves the reason in the activity log.
-export function EditTimesSheet({ record, site, day, onClose, onSaved }: Props) {
+export function EditTimesSheet({ record, site, day, checkoutBuffer, onClose, onSaved }: Props) {
   return (
     <Sheet open={!!record} onOpenChange={(o) => !o && onClose()}>
       <SheetContent side="bottom" className="mx-auto max-h-[90svh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl">
@@ -37,6 +41,7 @@ export function EditTimesSheet({ record, site, day, onClose, onSaved }: Props) {
             record={record}
             site={site}
             day={day}
+            checkoutBuffer={checkoutBuffer}
             onClose={onClose}
             onSaved={onSaved}
           />
@@ -46,8 +51,22 @@ export function EditTimesSheet({ record, site, day, onClose, onSaved }: Props) {
   );
 }
 
-function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record: AttendanceRecord }) {
+function EditTimesForm({
+  record,
+  site,
+  day,
+  checkoutBuffer: givenBuffer,
+  onClose,
+  onSaved,
+}: Props & { record: AttendanceRecord }) {
   const shifts = locationShifts(site);
+  // A check-out is allowed until the shift end + the check-out buffer. The attendance answer
+  // usually has the buffer; else the sheet reads the rules. While they load, the check-out error
+  // does not show and "Save times" is disabled. When they cannot load, the limit is the shift end.
+  // The server checks the rule again.
+  const rules = useAttendanceRules(givenBuffer === undefined && shifts.length > 0);
+  const waiting = rules.isLoading;
+  const buffer = givenBuffer ?? (rules.data ? checkoutBuffer(rules.data) : 0);
   const [values, setValues] = useState({
     day,
     check_in: toHHMM(record.check_in),
@@ -58,8 +77,11 @@ function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record
   const [outTyped, setOutTyped] = useState(false);
 
   const shift = shiftFor(shifts, values.check_in);
-  const problem = shiftProblem(shift, values.check_in, values.check_out);
+  const found = shiftProblem(shift, values.check_in, values.check_out, buffer);
+  const problem = waiting && found === 'check_out_after_end' ? null : found;
   const endText = shift ? fmtShift(shift.endHHMM) : '';
+  // The latest check-out, for example "8:15 am" (shift end 8:00 am + 15 minutes).
+  const limitText = shift && buffer ? fmtShift(clock(minutes(shift.endHHMM) + buffer)) : endText;
   const nextDay = checkoutNextDay(values.check_in, values.check_out);
 
   const setCheckIn = (checkIn: string) =>
@@ -99,7 +121,7 @@ function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record
 
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    if (!problem) once(() => save.mutateAsync());
+    if (!problem && !waiting) once(() => save.mutateAsync());
   };
   const error = save.error && friendlyError(isApiError(save.error) ? save.error.status : 0, save.error.message);
 
@@ -109,7 +131,7 @@ function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record
         <SheetTitle className="text-lg font-bold text-text">Edit times · {record.name}</SheetTitle>
         <SheetDescription className="text-sm text-muted-foreground">
           {shift
-            ? `Shift ${fmtShift(shift.startHHMM)} – ${endText}. Times are in IST.`
+            ? `Shift ${fmtShift(shift.startHHMM)} – ${endText}.${buffer ? ` Check-out by ${limitText}.` : ''} Times are in IST.`
             : shifts.length
               ? `Shift ${shiftLabel(site)}. Times are in IST.`
               : 'No shift set for this site. Times are in IST.'}{' '}
@@ -161,7 +183,9 @@ function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record
         )}
         {problem === 'check_out_after_end' && (
           <p id="et-out-error" role="alert" className="col-span-2 -mt-1 text-[13px] font-semibold text-red-text">
-            Check-out must be at or before the shift end ({endText}).
+            {buffer
+              ? `Check-out must be at or before ${limitText}.`
+              : `Check-out must be at or before the shift end (${endText}).`}
           </p>
         )}
         <div className="col-span-2 -mt-1 flex flex-wrap items-center justify-between gap-x-3">
@@ -211,7 +235,7 @@ function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record
         <Button
           type="submit"
           className="h-12"
-          disabled={save.isPending || !!problem}
+          disabled={save.isPending || !!problem || waiting}
           aria-busy={save.isPending || undefined}
         >
           {save.isPending ? 'Saving…' : 'Save times'}

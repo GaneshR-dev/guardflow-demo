@@ -243,6 +243,7 @@ Shifts (issue #48). The design frames in the design canvas replace Figma for thi
 - Each section shows the first 4 cards, then "Show N more"; open, it shows "Show less".
 - The tiles count each guard one time (server `summary`). The status filter and the search work inside each section. With a filter or a search, a section with no match does not show. A search opens each section with a match.
 - The user's fold choices stay after a new load. The running shift changes each minute.
+- Buffer time (issue #46): a card with `arrival` = `late` has a small amber "Late" tag after the status ("Checked in 8:15 pm"). An on-time card has no tag.
 - Toast after a check-in: "<name> checked in", with "<shift name> · <time>" under it (`toast(text, description)`).
 - A load error shows "Something went wrong" and "Please try again." with "Try again" (`ScreenError` `plain`).
 
@@ -253,7 +254,8 @@ Shifts (issue #48). The design frames in the design canvas replace Figma for thi
 - Sub-screens use `Page` `back` (a 44 px back button at the left of the title).
 - My profile: Save is disabled until the name changes. The new name updates the session.
 - User access: user cards. Admins open a supervisor: sites (`SiteChecklist`), a new password (sheet), disable or enable (confirm dialog). "Add a supervisor" is an icon at the top right.
-- Attendance rules (`/settings/attendance-rules`): the switch "Usual shift for guards" (shadcn `Switch`) with the text "Show each guard under the usual shift. Guards can still check in to any shift." An admin changes it; it saves at once and shows the toast "Saved". The switch is disabled while the save runs. A supervisor sees it disabled, with "Only an admin can change these." The buffer rows of the frame belong to issue #46.
+- Attendance rules (`/settings/attendance-rules`): the switch "Usual shift for guards" (shadcn `Switch`) with the text "Show each guard under the usual shift. Guards can still check in to any shift." An admin changes it; it saves at once and shows the toast "Saved". The switch is disabled while the save runs. A supervisor sees it disabled, with "Only an admin can change these."
+- Attendance rules › "Buffer time" (issue #46, `screens/settings/BufferChoice.tsx`): "Check-in buffer" and "Check-out buffer". Each is a segmented control with 5 choices (Off, 15, 30, 45, 60), a `radiogroup` of `role="radio"` buttons with `tap-tab`, 44 px high. The group has one Tab stop. The arrow keys move the focus; Space, Enter or a tap chooses. The arrow keys do not choose, because each choice saves at once. A save sends only the changed rule (`checkin_buffer_minutes` or `checkout_buffer_minutes`) and shows "Saved". A 422 shows the server text under the rule that failed and keeps the old value. An unknown value checks no choice; the first choice is then the Tab stop. A supervisor sees the choices disabled. An older server with no buffer fields shows 60 and Off.
 - Activity log: titles in the glossary words, IST dates. The export icon downloads the CSV with `apiFile()`.
 - Forms use `useSingleSubmit()` (`lib/useSingleSubmit.ts`): a fast double tap sends one request.
 
@@ -293,6 +295,7 @@ Figma was not read for these screens (the Figma MCP plan limit). They use the pa
 - The tab, date, month, site and Day status filter are in the URL. A site detail is `/reports/sites/:id?month=`.
 - Day: 4 `StatTile` filters (All entries, Checked in, Checked out, Not checked in), "N guards · N entries", "Avg shift", read-only guard cards. The status filter works on the phone.
 - Day by shift: when the rows have a shift, the cards are in one group for each shift (in time order), with the same header as Attendance and the counts of the group. Then "Available" (no entry and no shift; subtitle "No usual shift", or "No check-in that day" when the usual shift is off) and "No shift" (old records). A load error on the Day tab shows "Something went wrong" and "Please try again." (`ScreenError` `plain`). Each group shows 4 cards, then "Show N more" / "Show less". A guard's second entry has the tag "2nd shift". A site with no shifts keeps one list.
+- Day buffer time (issue #46): the card keeps the real times. When the billed times (`billed_check_in`, `billed_check_out`) show a different time, a second line shows "Billed 8:00 pm – 8:00 am" ("Billed from 8:00 pm" before the check-out). A late entry has the "Late" tag. The line "N guards · N entries" adds "· 2 late" when an entry is late.
 - Day search: the same sticky bar as on Attendance (`StickySearchBar` and `CompactFilters`). It finds a name or a guard ID on the phone, with no new request. A new date or site clears the search. No match: "No guards match …" with "Clear search".
 - Month: `SummaryCard` ("X of Y completed", %, bar, "N open · avg shift"), then one card for each site. A site card opens the site detail ("By day"); a day opens the Day tab.
 - Site detail: the context row adds the shift count ("3 shifts"). Each day card has the date and a result chip ("2 not checked in" amber, "All checked out" green). Under it, one line for each shift: name, times, and "8 of 10" with a small bar (green = came, amber = did not come) when the server sends `expected`. With the usual shift off, `expected` is null: the line shows "10 checked out" and no bar. The first 7 days show, then "Show N more days". An older server with no `shifts` keeps the old day row.
@@ -308,6 +311,7 @@ The sheet uses the site shift (`lib/shift.ts`; the server has the same rule in `
 - "Use shift end" fills the check-out time. "Still at work" clears it. One tap each.
 - There is no check-out date field. A check-out that is not later than the check-in is on the next day: "Check-out: Wed 18 Nov (next day)".
 - A check-out after the shift end, or a check-in after the shift end, shows an error under the field and disables "Save times". The server refuses it too (400).
+- The check-out limit is the shift end + the check-out buffer (issue #46). The sheet takes `checkout_buffer_minutes` from the attendance answer when it is there, else from `/api/settings/attendance-rules`. While the rule loads, the check-out error does not show and "Save times" is disabled. When the rule cannot load, the limit is the shift end. With a buffer, the description adds "Check-out by 8:15 am." and the error is "Check-out must be at or before 8:15 am."
 - A site with no shift has no limit.
 - The reason is a 3-line text area with a 200-character counter.
 

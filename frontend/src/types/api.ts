@@ -69,6 +69,9 @@ export interface Dashboard {
   locations: DashboardLocation[];
 }
 
+// On time: the check-in is in the check-in buffer around the shift start. Late: after the buffer.
+export type Arrival = 'on_time' | 'late';
+
 export interface AttendanceRecord {
   // The attendance record ID. Empty for a guard with no record today.
   id: string | null;
@@ -88,6 +91,11 @@ export interface AttendanceRecord {
   shift_end?: string | null;
   // The usual shift of the guard ("No fixed shift" = null).
   default_shift_id?: string | null;
+  // Issue #46. Null for a guard with no record, an old record, or a check-in outside all shift windows.
+  arrival?: Arrival | null;
+  // The times that the client pays for, in the format of check_in and check_out.
+  billed_check_in?: string | null;
+  billed_check_out?: string | null;
 }
 
 export interface StaleOpen {
@@ -106,6 +114,8 @@ export interface AttendanceAnswer {
   // The active shifts of the site, in position order. Missing on an older server.
   shifts?: SiteShift[];
   usual_shift_enabled?: boolean;
+  // Not in the #46 contract. The app uses it when a server sends it, else it reads the rules.
+  checkout_buffer_minutes?: number;
 }
 
 export interface LookupMatch {
@@ -204,6 +214,9 @@ export interface ReportRow {
   shift_end?: string | null;
   // The usual shift of the guard. A "not_in" row goes under it when the usual shift is on.
   default_shift_id?: string | null;
+  arrival?: Arrival | null;
+  billed_check_in?: string | null;
+  billed_check_out?: string | null;
 }
 
 export interface DayReport {
@@ -219,6 +232,8 @@ export interface SummaryBucket {
   checked_in: number;
   not_in: number;
   avg_hours: number | null;
+  // Late check-ins (issue #46). Missing on an older server.
+  late?: number;
 }
 
 export interface SiteBucket extends SummaryBucket {
@@ -240,6 +255,7 @@ export interface DayShift {
   checked_in: number;
   not_in: number;
   expected: number | null;
+  late?: number;
 }
 
 export interface MonthSummary {
@@ -254,6 +270,9 @@ export interface MonthSummary {
 
 export interface AttendanceRules {
   usual_shift_enabled: boolean;
+  // Minutes: 0, 15, 30, 45 or 60. Missing on an older server (then 60 and 0).
+  checkin_buffer_minutes?: number;
+  checkout_buffer_minutes?: number;
 }
 
 export interface HistoryMonth {

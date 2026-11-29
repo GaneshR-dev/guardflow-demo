@@ -172,7 +172,7 @@
     transition-duration: 150ms;
   }
   @media (hover: hover) {
-    &:hover:not(:disabled, [aria-pressed='true']) > * {
+    &:hover:not(:disabled, [aria-pressed='true'], [aria-checked='true'], [aria-disabled='true']) > * {
       background-color: rgb(255 255 255 / 0.6);
       color: var(--text);
     }

@@ -2,7 +2,7 @@
 // backend/demo_app.py) and checks it again. Times are IST "HH:MM". Minutes count from 00:00 on the
 // record day, so a value can be below 0 (the day before) or above 1440 (the next day).
 import type { Shift } from '@/types/api';
-import { fmtShift } from './format';
+import { fmtShift, fmtTime } from './format';
 
 const DAY = 24 * 60;
 
@@ -53,11 +53,33 @@ export const checkoutAt = (checkIn: string, checkOut: string) =>
 
 export type ShiftProblem = 'check_in_after_end' | 'check_out_after_end' | null;
 
-export function shiftProblem(shift: ShiftWindow | null, checkIn: string, checkOut: string): ShiftProblem {
+// `checkoutBuffer` (issue #46): the minutes after the shift end in which a check-out is allowed.
+export function shiftProblem(
+  shift: ShiftWindow | null,
+  checkIn: string,
+  checkOut: string,
+  checkoutBuffer = 0,
+): ShiftProblem {
   if (!shift || !checkIn) return null;
   if (minutes(checkIn) >= shift.end) return 'check_in_after_end';
-  if (checkOut && checkoutAt(checkIn, checkOut) > shift.end) return 'check_out_after_end';
+  if (checkOut && checkoutAt(checkIn, checkOut) > shift.end + checkoutBuffer) return 'check_out_after_end';
   return null;
+}
+
+// The billed times of a record when they are not the same as the real times (issue #46):
+// "Billed 8:00 pm – 8:00 am", or "Billed from 8:00 pm" before the check-out. Else null.
+export function billedText(r: {
+  check_in: string | null;
+  check_out: string | null;
+  billed_check_in?: string | null;
+  billed_check_out?: string | null;
+}) {
+  if (!r.check_in || !r.billed_check_in) return null;
+  const inText = fmtTime(r.billed_check_in);
+  const outText = r.check_out && r.billed_check_out ? fmtTime(r.billed_check_out) : null;
+  const differs = inText !== fmtTime(r.check_in) || (!!outText && outText !== fmtTime(r.check_out));
+  if (!differs) return null;
+  return outText ? `Billed ${inText} – ${outText}` : `Billed from ${inText}`;
 }
 
 // "2026-11-17" + 1 day → "2026-11-18".

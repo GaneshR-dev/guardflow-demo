@@ -369,3 +369,47 @@ describe('Reports by shift', () => {
     expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
   });
 });
+
+describe('Buffer time (#46)', () => {
+  test('Day: a "Late" tag, a billed line when the billed times differ, and "· N late"', async () => {
+    reply('GET /api/reports/monthly', {
+      status: 200,
+      body: {
+        ...DAY,
+        rows: [
+          row('EMP1', 'Anil', 'not_in'),
+          // On time: checked in 9:04 am, billed from the shift start 9:00 am.
+          {
+            ...row('EMP2', 'Meena', 'completed', 9),
+            arrival: 'on_time',
+            billed_check_in: '2026-11-17T03:30:00Z',
+            billed_check_out: '2026-11-17T12:30:00Z',
+          },
+          // Late, billed times the same as the real times.
+          {
+            ...row('EMP3', 'Suresh', 'checked_in'),
+            arrival: 'late',
+            billed_check_in: '2026-11-17T03:34:00Z',
+            billed_check_out: null,
+          },
+        ],
+      },
+    });
+    show();
+    expect(await screen.findByText('3 guards · 3 entries · 1 late')).toBeInTheDocument();
+    const meena = screen.getByText('Meena').closest('li')!;
+    expect(within(meena).getByText('9:04 am – 6:02 pm · 9.0 h')).toBeInTheDocument();
+    expect(within(meena).getByText('Billed 9:00 am – 6:00 pm')).toBeInTheDocument();
+    expect(within(meena).queryByText('Late')).not.toBeInTheDocument();
+    const suresh = screen.getByText('Suresh').closest('li')!;
+    expect(within(suresh).getByText('Late')).toHaveClass('text-amber-text');
+    expect(within(suresh).queryByText(/Billed/)).not.toBeInTheDocument();
+  });
+
+  test('Day: an older server with no buffer fields shows no tag and no billed line', async () => {
+    show();
+    expect(await screen.findByText('3 guards · 3 entries')).toBeInTheDocument();
+    expect(screen.queryByText('Late')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Billed/)).not.toBeInTheDocument();
+  });
+});

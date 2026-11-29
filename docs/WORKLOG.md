@@ -21,6 +21,29 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Buffer time for check-in and check-out (#46) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/buffer-time
+- Request: Add a company check-in buffer and check-out buffer. Keep the real times and give billed times to the reports (issue #46).
+- Owner decisions: a check-in from start − buffer to start + buffer is on time and is billed from the shift start.
+- Owner decisions: a check-in after start + buffer is late. It gets a "Late" tag and is billed from the real time.
+- Owner decisions: the screens and Excel show the billed times. The buffer at check-in time is stored, so a later change does not change history.
+- Decision by Claude Code (told to the owner): the billed check-out is the real check-out, capped at the shift end.
+- Changed (backend): `backend/demo_db.py` (company settings `checkin_buffer_minutes`, default 60, and `checkout_buffer_minutes`, default 0; `arrival`, `billed_check_in`, `billed_check_out` on `demo_attendance_shifts`).
+- Changed (backend): `backend/demo_shifts.py` (the company setting replaces `EARLY_CHECKIN_MINUTES`; `arrival()` and the billed times).
+- Changed (backend): `backend/demo_app.py` (`PATCH /api/settings/attendance-rules`: admin only, values 0, 15, 30, 45, 60, else 422, `audit()`; edit-times check-out limit = shift end + check-out buffer; new fields on attendance and report rows; `late` counts in the summary).
+- Changed (backend): `backend/demo_reports.py` (Excel "Billed in", "Billed out", "Arrival" after "Exit time"; CSV columns added at the end).
+- Changed (frontend): Settings › Attendance rules "Buffer time" with two 5-choice controls (`screens/settings/BufferChoice.tsx`, new; `AttendanceRules.tsx`, `lib/rules.ts`).
+- Changed (frontend): "Late" tag on the Attendance and Reports Day cards; "Billed …" line on Reports Day; "· N late" in the Day summary; Edit times limit with the check-out buffer (`lib/shift.ts`, `EditTimesSheet.tsx`); `types/api.ts`; `index.css` (no `tap-tab` hover on a checked or disabled choice).
+- Changed (docs): `docs/GLOSSARY.md` ("Late", "Billed", "Check-in buffer", "Check-out buffer"), `docs/UI-GUIDE.md` (Attendance, Settings, Reports Day, Edit times).
+- Reviews: security review → 1 low finding (no guard for an unreadable stored shift time in edit times), fixed. Design review → 0 must fix, 0 should fix, 4 notes, all fixed.
+- Tests: `tests/test_buffer_time.py` (new) and changes to old tests. `python -m pytest -q tests/` → 210 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 278 passed (25 files).
+- Tests: browser at 390 px with the real API: the buffer controls are 44 px high, and each choice saves with "Saved". The check-out buffer was set to 15, checked on the server and set back to Off.
+- Tests: not tested in the browser: the "Late" tag and the "Billed" line (they need a late check-in in a running shift). API tests and vitest cover them.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI). Merge this PR after #60.
+- Open items: Month summary and Site detail do not show the late count.
+- Edit times uses the saved shift of the record for the limits and billing. Records with no saved shift use the old nearest-shift rule.
+- Open items: "Usual shift for guards" is on in the local demo database.
+
 ## 2026-11-29 · Day and night shift separation (#48) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-separation
 - Request: Separate the guards and the records by shift on Attendance, Reports and Site detail. Add an optional usual shift for each guard and a company setting for it (issue #48).
 - Changed (backend): `backend/demo_db.py` (stable shift IDs, `active` flag, side table `demo_attendance_shifts` for the shift copy, `default_shift_id` on guards, `usual_shift_enabled` on companies, backfill). A side table, not new columns, so old positional inserts keep working.

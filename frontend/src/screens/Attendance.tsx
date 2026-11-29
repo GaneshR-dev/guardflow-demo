@@ -251,6 +251,7 @@ export function Attendance() {
         id={r.employee_id}
         adhoc={r.adhoc}
         tag={nthShiftTag(nth)}
+        late={r.arrival === 'late'}
         status={
           upcoming
             ? {
@@ -380,6 +381,7 @@ export function Attendance() {
                         id={r.employee_id}
                         adhoc={r.adhoc}
                         status={statusOf(r)}
+                        late={r.arrival === 'late'}
                         edit={editFor(r)}
                         action={actionFor(r)}
                       />
@@ -500,6 +502,7 @@ export function Attendance() {
             record={editing}
             site={site}
             day={list.data?.day || ''}
+            checkoutBuffer={list.data?.checkout_buffer_minutes}
             onClose={() => setEditing(null)}
             onSaved={() => queryClient.invalidateQueries({ queryKey: ['attendance'] })}
           />

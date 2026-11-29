@@ -16,6 +16,10 @@ interface Props {
   // A short tag after the name, for example "2nd shift today".
   tag?: string;
   faded?: boolean;
+  // A small amber "Late" tag after the status (issue #46).
+  late?: boolean;
+  // A second line under the status, for example "Billed 8:00 pm – 8:00 am".
+  note?: string | null;
   // The edit button (admin). It shows at the top right of the card.
   edit?: ReactNode;
   // The action button. It shows at the bottom right of the card.
@@ -23,7 +27,7 @@ interface Props {
 }
 
 // One guard card: initials, name and guard ID at the top; the status and one action at the bottom.
-export function GuardCard({ name, id, status, meta, adhoc, tag, faded, edit, action }: Props) {
+export function GuardCard({ name, id, status, meta, adhoc, tag, faded, late, note, edit, action }: Props) {
   return (
     <li className={cn('rounded-2xl border bg-card p-4', faded && 'opacity-70')}>
       <div className="flex items-start gap-3">
@@ -57,15 +61,23 @@ export function GuardCard({ name, id, status, meta, adhoc, tag, faded, edit, act
       {(status || action) && (
         <div className="mt-3 flex items-center justify-between gap-3">
           {status ? (
-            <span className={cn('flex items-center gap-2 text-sm font-semibold', status.tone)}>
-              <span
-                aria-hidden="true"
-                className={cn(
-                  'size-2 shrink-0 rounded-full',
-                  status.hollow ? 'border-[1.5px] border-current' : 'bg-current',
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className={cn('flex flex-wrap items-center gap-x-2 gap-y-1 text-sm font-semibold', status.tone)}>
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    'size-2 shrink-0 rounded-full',
+                    status.hollow ? 'border-[1.5px] border-current' : 'bg-current',
+                  )}
+                />
+                {status.text}
+                {late && (
+                  <span className="rounded-full bg-amber-soft px-2 py-0.5 text-[11px] font-semibold text-amber-text">
+                    Late
+                  </span>
                 )}
-              />
-              {status.text}
+              </span>
+              {note && <small className="pl-4 text-[13px] text-muted-foreground">{note}</small>}
             </span>
           ) : (
             <span />
