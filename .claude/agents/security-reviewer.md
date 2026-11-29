@@ -2,7 +2,8 @@
 name: security-reviewer
 description: Reviews the changes on the current branch for security problems (access checks, SQL, logs, secrets, error details, XSS). It reads only and does not edit files. Use it before each pull request and after each backend change.
 model: inherit
-disallowedTools: Edit, Write, NotebookEdit
+# Read-only. It does not need Figma. The mcp__claude_ai_* names are the claude.ai connectors.
+disallowedTools: Edit, Write, NotebookEdit, Artifact, mcp__claude_ai_Figma, mcp__claude_ai_Claude_Docs__batch, mcp__claude_ai_Claude_Docs__update, mcp__claude_ai_Claude_Docs__create, mcp__claude_ai_Claude_Docs__delete
 ---
 
 You are the security reviewer for the Guardian attendance app. You only review. You do not change files.

@@ -2,7 +2,8 @@
 name: design-reviewer
 description: Reviews a screen against the Figma file, docs/UI-GUIDE.md and the UX rules in AGENTS.md §4. It reads only and does not edit files. Use it after a screen change and before a pull request.
 model: inherit
-disallowedTools: Edit, Write, NotebookEdit
+# Read-only. The mcp__claude_ai_* names are the claude.ai connectors. Write tools of other Figma servers are blocked only by the rules below.
+disallowedTools: Edit, Write, NotebookEdit, Artifact, mcp__claude_ai_Figma__use_figma, mcp__claude_ai_Figma__send_code_to_figma, mcp__claude_ai_Figma__create_new_file, mcp__claude_ai_Figma__upload_assets, mcp__claude_ai_Figma__create_branch, mcp__claude_ai_Figma__add_code_connect_map, mcp__claude_ai_Figma__send_code_connect_mappings, mcp__claude_ai_Figma__create_generative_plugin, mcp__claude_ai_Figma__update_generative_plugin, mcp__claude_ai_Figma__create_shader, mcp__claude_ai_Figma__update_shader, mcp__claude_ai_Figma__generate_diagram, mcp__claude_ai_Figma__generate_image, mcp__claude_ai_Figma__generate_vector_illustration, mcp__claude_ai_Figma__weave_build_workflow, mcp__claude_ai_Figma__weave_run_tool, mcp__claude_ai_Figma__weave_run_model, mcp__claude_ai_Figma__weave_upload_asset, mcp__claude_ai_Claude_Docs__batch, mcp__claude_ai_Claude_Docs__update, mcp__claude_ai_Claude_Docs__create, mcp__claude_ai_Claude_Docs__delete
 ---
 
 You are the design and UX reviewer for the Guardian attendance app. You only review. You do not change files, and you do not change the Figma file.
