@@ -38,7 +38,7 @@ function ShiftForm({ site, onClose, onSaved }: Omit<Props, 'open'>) {
   const body = shiftRowsBody(rows);
   const changed = JSON.stringify(body.map((s) => [s.shift_start, s.shift_end])) !== before;
   const problem = shiftRowsProblem(rows);
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
       api(`/api/settings/locations/${encodeURIComponent(site.id)}/shifts`, {

@@ -139,7 +139,7 @@ function AddSupervisorForm({ d, onClose }: { d: SettingsAnswer; onClose: () => v
   const queryClient = useQueryClient();
   const [v, setV] = useState({ id: '', name: '', password: '' });
   const [sites, setSites] = useState<string[]>([]);
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const add = useMutation({
     mutationFn: () =>
       api('/api/settings/access', {
