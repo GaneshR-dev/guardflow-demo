@@ -11,6 +11,7 @@ import pytest
 from demo_app import app, local_today
 from demo_db import _allow_sequential_attendance, engine
 from fastapi.testclient import TestClient
+from shift_helpers import temporary_shifts
 from sqlalchemy import create_engine, text
 
 client = TestClient(app)
@@ -54,6 +55,13 @@ def records(employee):
 
 
 def test_parallel_cross_site_block_and_confirmed_second_shift(employee):
+    # HSR Layout has no shift in this test: a second check-in in the same shift is refused
+    # (issue #48, see test_shift_separation.py), and this test checks three records in one day.
+    with temporary_shifts(engine, "loc-hsr", []):
+        parallel_cross_site_block_and_confirmed_second_shift(employee)
+
+
+def parallel_cross_site_block_and_confirmed_second_shift(employee):
     headers = auth()
     locations = client.get("/api/locations", headers=headers).json()
     second = next(loc["id"] for loc in locations if loc["id"] != "loc-hsr" and loc["active"])
@@ -121,6 +129,12 @@ def test_second_shift_permissions_and_validation(employee):
 
 
 def test_record_specific_time_edit_and_reopen_guard(employee):
+    # Two records at one site on one day: the site has no shift, so both are allowed.
+    with temporary_shifts(engine, "loc-hsr", []):
+        record_specific_time_edit_and_reopen_guard(employee)
+
+
+def record_specific_time_edit_and_reopen_guard(employee):
     headers = auth()
     for _ in range(2):
         assert mark("checkin", employee, "loc-hsr", headers, confirm_second_shift=True).status_code == 200

@@ -757,10 +757,10 @@ def test_excel_workbook_overnight_and_unverified_timestamp():
     }
     ws = load_workbook(BytesIO(attendance_workbook([row], ZoneInfo("Asia/Kolkata"), "2026-11"))).active
     assert ws["B2"].value.hour == 20 and ws["C2"].value.hour == 8
-    assert "Exit date: 2026-11-11" in ws["I2"].value
+    assert "Exit date: 2026-11-11" in ws["J2"].value
     row["check_in"] = "2026-11-10T08:00:00"  # Unknown zone: do not guess.
     row["check_out"] = "not-a-timestamp"
     ws = load_workbook(BytesIO(attendance_workbook([row], ZoneInfo("Asia/Kolkata"), "2026-11"))).active
     assert ws["B2"].value == "2026-11-10T08:00:00"
     assert ws["C2"].value == "not-a-timestamp"
-    assert "original text retained" in ws["I2"].value
+    assert "original text retained" in ws["J2"].value

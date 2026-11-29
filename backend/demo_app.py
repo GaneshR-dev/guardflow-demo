@@ -25,7 +25,7 @@ from pathlib import Path
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, Field, StrictBool, field_validator, model_validator
 from sqlalchemy import bindparam, text
 from sqlalchemy.exc import IntegrityError
 
@@ -47,6 +47,7 @@ from demo_security import (
     utcnow,
 )
 from demo_seed import retire_legacy_demo_account, seed_access, seed_demo
+from demo_shifts import as_local, clock, instance_start, nearest_shift, pick_shift, shift_name
 
 setup_logging()
 init_db()
@@ -160,11 +161,18 @@ class EmployeeBody(BaseModel):
         return value
 
 
+class EmployeeCreateBody(EmployeeBody):
+    # The usual shift (optional). It must be an active shift of the guard's site.
+    default_shift_id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
 class EmployeeEditBody(BaseModel):
     name: str = Field(min_length=2, max_length=80)
     phone: str = Field(min_length=7, max_length=25, pattern=r"^[0-9+() -]+$")
     # None removes the site: the guard waits for a new site.
     location_id: str | None = Field(default=None, min_length=2, max_length=40)
+    # Omitted: keep the usual shift (a change of site clears it). None: no fixed shift.
+    default_shift_id: str | None = Field(default=None, min_length=1, max_length=80)
 
 
 class EmployeeImportRow(EmployeeBody):
@@ -244,12 +252,30 @@ class LocationEditBody(BaseModel):
     area: str = Field(min_length=2, max_length=100)
 
 
+class ShiftEditBody(ShiftBody):
+    # The ID of an active shift of this site: the shift changes in place and keeps its links.
+    # No ID: a new shift.
+    id: str | None = Field(default=None, min_length=1, max_length=80)
+
+
 class LocationShiftsBody(BaseModel):
     # The full replacement set for one branch. The field is required: a PUT without a
     # "shifts" key is a 422, not a silent clear. An explicit empty list clears the timings.
-    shifts: list[ShiftBody] = Field(max_length=MAX_SHIFTS_PER_LOCATION)
+    shifts: list[ShiftEditBody] = Field(max_length=MAX_SHIFTS_PER_LOCATION)
 
     _unique_shifts = field_validator("shifts")(_unique_windows)
+
+    @field_validator("shifts")
+    @classmethod
+    def _unique_ids(cls, shifts):
+        ids = [s.id for s in shifts if s.id]
+        if len(set(ids)) != len(ids):
+            raise ValueError("Duplicate shift id")
+        return shifts
+
+
+class AttendanceRulesBody(BaseModel):
+    usual_shift_enabled: StrictBool
 
 
 class AccessBody(BaseModel):
@@ -447,21 +473,68 @@ DISABLED_COUNT_SQL = "(SELECT COUNT(*) FROM demo_employees e WHERE e.location_id
 
 
 def attach_shifts(c, rows: list[dict]) -> list[dict]:
-    """Add each location's shift windows (ordered by position) to location rows."""
+    """Add each location's active shift windows (ordered by position) to location rows."""
     if not rows:
         return rows
     shifts: dict[str, list] = {}
     for s in c.execute(
         text(
-            "SELECT location_id,label,shift_start,shift_end FROM demo_location_shifts "
-            "WHERE location_id IN :ids ORDER BY location_id,position"
+            "SELECT id,location_id,label,shift_start,shift_end FROM demo_location_shifts "
+            "WHERE location_id IN :ids AND active=1 ORDER BY location_id,position"
         ).bindparams(bindparam("ids", expanding=True)),
         {"ids": [r["id"] for r in rows]},
     ).mappings():
         shifts.setdefault(s["location_id"], []).append(
-            {"label": s["label"], "shift_start": s["shift_start"], "shift_end": s["shift_end"]}
+            {"id": s["id"], "label": s["label"], "shift_start": s["shift_start"], "shift_end": s["shift_end"]}
         )
     return [{**r, "shifts": shifts.get(r["id"], [])} for r in rows]
+
+
+def active_shifts(c, location_id: str) -> list[dict]:
+    """The active shifts of one site, in position order: id, label, shift_start, shift_end."""
+    return [
+        dict(r)
+        for r in c.execute(
+            text(
+                "SELECT id,label,shift_start,shift_end FROM demo_location_shifts "
+                "WHERE location_id=:id AND active=1 ORDER BY position"
+            ),
+            {"id": location_id},
+        ).mappings()
+    ]
+
+
+SHIFT_NOT_AT_SITE = "This shift is not at this site."
+
+
+def require_site_shift(c, user: dict, location_id: str | None, shift_id: str) -> None:
+    """400 unless shift_id is an active shift of the site.
+
+    Locks the site row first (FOR UPDATE on PostgreSQL), as PUT /shifts does, so a shift
+    cannot be retired between this check and the write of the usual shift.
+    """
+    if location_id:
+        require_location_access(c, user, location_id, lock=True)
+    if (
+        not location_id
+        or not c.execute(
+            text("SELECT 1 FROM demo_location_shifts WHERE id=:id AND location_id=:location AND active=1"),
+            {"id": shift_id, "location": location_id},
+        ).first()
+    ):
+        raise HTTPException(400, SHIFT_NOT_AT_SITE)
+
+
+def usual_shift_enabled(c, company_id: str) -> bool:
+    return bool(
+        c.execute(text("SELECT usual_shift_enabled FROM demo_companies WHERE id=:id"), {"id": company_id}).scalar()
+    )
+
+
+# The shift copy of an attendance record lives in a side table (see demo_db._ensure_shift_links).
+SHIFT_JOIN = " LEFT JOIN demo_attendance_shifts sh ON sh.attendance_id=a.id "
+SHIFT_COLUMNS = "sh.shift_id,sh.shift_label,sh.shift_start,sh.shift_end"
+NO_SHIFT = {"shift_id": None, "shift_label": None, "shift_start": None, "shift_end": None}
 
 
 def location_rows(user):
@@ -497,23 +570,30 @@ def location_rows(user):
         )
 
 
+def insert_shift_row(c, location_id: str, row: ShiftBody, position: int) -> str:
+    """Store one new shift window of a branch. Returns its new ID."""
+    shift_id = f"{location_id}-shift-{position + 1}-{secrets.token_hex(3)}"
+    c.execute(
+        text(
+            "INSERT INTO demo_location_shifts (id,location_id,label,shift_start,shift_end,position,active) "
+            "VALUES (:id,:location,:label,:start,:end,:position,1)"
+        ),
+        {
+            "id": shift_id,
+            "location": location_id,
+            "label": row.label,
+            "start": row.shift_start,
+            "end": row.shift_end,
+            "position": position,
+        },
+    )
+    return shift_id
+
+
 def insert_shift_rows(c, location_id: str, rows: list[ShiftBody]) -> None:
     """Store one branch's shift windows in display order."""
     for position, row in enumerate(rows):
-        c.execute(
-            text(
-                "INSERT INTO demo_location_shifts (id,location_id,label,shift_start,shift_end,position) "
-                "VALUES (:id,:location,:label,:start,:end,:position)"
-            ),
-            {
-                "id": f"{location_id}-shift-{position + 1}-{secrets.token_hex(3)}",
-                "location": location_id,
-                "label": row.label,
-                "start": row.shift_start,
-                "end": row.shift_end,
-                "position": position,
-            },
-        )
+        insert_shift_row(c, location_id, row, position)
 
 
 def sync_legacy_shift_pair(c, location_id: str, rows: list[ShiftBody]) -> None:
@@ -702,12 +782,12 @@ def reject_duplicate_import_ids(ids, kind):
         raise HTTPException(400, f"Duplicate {kind} IDs in import: " + ", ".join(duplicates))
 
 
-def insert_employee_row(c, employee_id, name, phone, role, location_id, company_id):
+def insert_employee_row(c, employee_id, name, phone, role, location_id, company_id, default_shift_id=None):
     """Create an active employee and count them against their location, when assigned."""
     c.execute(
         text(
-            "INSERT INTO demo_employees (id,name,phone,role,location_id,active,company_id) "
-            "VALUES (:id,:name,:phone,:role,:location,1,:company)"
+            "INSERT INTO demo_employees (id,name,phone,role,location_id,active,company_id,default_shift_id) "
+            "VALUES (:id,:name,:phone,:role,:location,1,:company,:shift)"
         ),
         {
             "id": employee_id,
@@ -716,6 +796,7 @@ def insert_employee_row(c, employee_id, name, phone, role, location_id, company_
             "role": role,
             "location": location_id,
             "company": company_id,
+            "shift": default_shift_id,
         },
     )
     if location_id:
@@ -782,23 +863,40 @@ def new_employee_id(c) -> str:
 
 
 @app.post("/api/employees")
-def add_employee(body: EmployeeBody, user=Depends(current_user)):
+def add_employee(body: EmployeeCreateBody, user=Depends(current_user)):
     if user["role"] != "admin":
         raise HTTPException(403, "Admin required")
     require_role_write(user, body.role)
     with engine.begin() as c:
         if body.location_id:
             require_active_location(c, user, body.location_id)
+        if body.default_shift_id:
+            require_site_shift(c, user, body.location_id, body.default_shift_id)
         warning = duplicate_active_phone(c, body.phone, user["company_id"])
         employee_id = new_employee_id(c)
-        insert_employee_row(c, employee_id, body.name, body.phone, body.role, body.location_id, user["company_id"])
-        audit(c, user, "employee.create", {"employee_id": employee_id, "location_id": body.location_id})
+        insert_employee_row(
+            c,
+            employee_id,
+            body.name,
+            body.phone,
+            body.role,
+            body.location_id,
+            user["company_id"],
+            body.default_shift_id,
+        )
+        audit(
+            c,
+            user,
+            "employee.create",
+            {"employee_id": employee_id, "location_id": body.location_id, "default_shift_id": body.default_shift_id},
+        )
         return {
             "id": employee_id,
             "name": body.name,
             "phone": body.phone,
             "role": body.role,
             "location_id": body.location_id,
+            "default_shift_id": body.default_shift_id,
             "warning": warning,
         }
 
@@ -909,8 +1007,19 @@ def edit_employee(employee_id: str, body: EmployeeEditBody, user=Depends(current
             )
             if open_checkins:
                 raise HTTPException(409, "This guard is checked in. Record their check-out first, then move the guard.")
+        if "default_shift_id" in body.model_fields_set:
+            default_shift = body.default_shift_id
+            if default_shift:
+                require_site_shift(c, user, body.location_id, default_shift)
+        else:
+            # A change of site without a new usual shift clears it: a shift belongs to one site.
+            default_shift = None if moved else row["default_shift_id"]
         warning = duplicate_active_phone(c, body.phone, user["company_id"], exclude_id=employee_id)
         update_employee_row(c, employee_id, body.name, body.phone, row["role"], body.location_id, user["company_id"])
+        c.execute(
+            text("UPDATE demo_employees SET default_shift_id=:shift WHERE id=:id"),
+            {"shift": default_shift, "id": employee_id},
+        )
         if moved:
             if old_location:
                 c.execute(
@@ -929,6 +1038,8 @@ def edit_employee(employee_id: str, body: EmployeeEditBody, user=Depends(current
                 c, user, "employee.transfer", {"employee_id": employee_id, "from": old_location, "to": body.location_id}
             )
         fields = [f for f in ("name", "phone") if row[f] != getattr(body, f)]
+        if row["default_shift_id"] != default_shift:
+            fields.append("default_shift_id")
         if fields:
             audit(c, user, "employee.update", {"employee_id": employee_id, "fields": fields})
     return {
@@ -937,6 +1048,7 @@ def edit_employee(employee_id: str, body: EmployeeEditBody, user=Depends(current
         "phone": body.phone,
         "role": row["role"],
         "location_id": body.location_id,
+        "default_shift_id": default_shift,
         "active": 1,
         "warning": warning,
     }
@@ -970,6 +1082,8 @@ def import_employees(body: EmployeeImportBody, user=Depends(current_user)):
                 old_location = existing["location_id"]
                 update_employee_row(c, employee_id, row.name, row.phone, row.role, row.location_id, user["company_id"])
                 if old_location != row.location_id:
+                    # A usual shift belongs to one site, so a move clears it.
+                    c.execute(text("UPDATE demo_employees SET default_shift_id=NULL WHERE id=:id"), {"id": employee_id})
                     audit(
                         c,
                         user,
@@ -1003,6 +1117,7 @@ def attendance(
     day: str | None = Query(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
     q: str = "",
     status: str = "",
+    by_shift: bool = False,
     user=Depends(current_user),
 ):
     selected_day = day or local_today().isoformat()
@@ -1010,44 +1125,63 @@ def attendance(
         parsed_day = date.fromisoformat(selected_day)
     except ValueError:
         raise HTTPException(400, "Invalid day") from None
-    sql = """
-      SELECT a.id,e.id employee_id,e.name,e.phone,e.role,e.location_id,
-             COALESCE(a.status,'not_in') status,a.check_in,a.check_out,
-             COALESCE(a.source,'not recorded') source
-      FROM demo_employees e
-      LEFT JOIN demo_attendance a ON a.employee_id=e.id AND a.day=:day AND a.location_id=:location
+    # by_shift=1 (React app): one row for each attendance record of the day (a guard with two
+    # shifts has two rows). Default (old app): one row for each guard, the latest record only.
+    # Both modes add one row for each active guard of the site with no record that day.
+    latest_only = (
+        ""
+        if by_shift
+        else """
         AND a.id=(SELECT latest.id FROM demo_attendance latest WHERE latest.employee_id=e.id
           AND latest.day=:day AND latest.location_id=:location
-          ORDER BY latest.check_in DESC,latest.id DESC LIMIT 1)
+          ORDER BY latest.check_in DESC,latest.id DESC LIMIT 1)"""
+    )
+    sql = (
+        """
+      SELECT a.id,e.id employee_id,e.name,e.phone,e.role,e.location_id,e.default_shift_id,
+             COALESCE(a.status,'not_in') status,a.check_in,a.check_out,
+             COALESCE(a.source,'not recorded') source,"""
+        + SHIFT_COLUMNS
+        + """
+      FROM demo_employees e
+      LEFT JOIN demo_attendance a ON a.employee_id=e.id AND a.day=:day AND a.location_id=:location"""
+        + latest_only
+        + SHIFT_JOIN
+        + """
       WHERE e.active=1 AND e.location_id=:location AND e.company_id=:company
     """
+    )
     params = {"location": location_id, "day": selected_day, "company": user["company_id"]}
     sql = add_name_search(sql, params, "e.name", "e.id", q)
     if status:
         sql += " AND COALESCE(a.status,'not_in')=:status"
         params["status"] = status
-    sql += " ORDER BY e.name"
+    sql += " ORDER BY e.name,a.check_in,a.id"
     with engine.connect() as c:
         require_location_access(c, user, location_id)
         rows = [dict(r) for r in c.execute(text(sql), params).mappings()]
         # Employees working an ad-hoc shift here whose home site is elsewhere (or unset)
         # would otherwise be invisible on this location's list.
-        adhoc_sql = """
-          SELECT a.id,e.id employee_id,e.name,e.phone,e.role,e.location_id,
-                 a.status,a.check_in,a.check_out,COALESCE(a.source,'not recorded') source
-          FROM demo_attendance a JOIN demo_employees e ON e.id=a.employee_id AND e.company_id=:company
+        adhoc_sql = (
+            """
+          SELECT a.id,e.id employee_id,e.name,e.phone,e.role,e.location_id,e.default_shift_id,
+                 a.status,a.check_in,a.check_out,COALESCE(a.source,'not recorded') source,"""
+            + SHIFT_COLUMNS
+            + """
+          FROM demo_attendance a JOIN demo_employees e ON e.id=a.employee_id AND e.company_id=:company"""
+            + SHIFT_JOIN
+            + """
           WHERE a.day=:day AND a.location_id=:location
-            AND a.id=(SELECT latest.id FROM demo_attendance latest WHERE latest.employee_id=e.id
-              AND latest.day=:day AND latest.location_id=:location
-              ORDER BY latest.check_in DESC,latest.id DESC LIMIT 1)
             AND (e.location_id IS NULL OR e.location_id<>:location)
         """
+            + latest_only
+        )
         adhoc_params = {"location": location_id, "day": selected_day, "company": user["company_id"]}
         adhoc_sql = add_name_search(adhoc_sql, adhoc_params, "e.name", "e.id", q)
         if status:
             adhoc_sql += " AND a.status=:status"
             adhoc_params["status"] = status
-        adhoc_sql += " ORDER BY e.name"
+        adhoc_sql += " ORDER BY e.name,a.check_in,a.id"
         rows += [dict(r) | {"adhoc": True} for r in c.execute(text(adhoc_sql), adhoc_params).mappings()]
         summary = attendance_summary(c, location_id, parsed_day)
         stale_open = []
@@ -1064,13 +1198,28 @@ def attendance(
                     {"location": location_id, "day": selected_day},
                 ).mappings()
             ]
-    return {"day": selected_day, "summary": summary, "rows": rows, "stale_open": stale_open}
+        shifts = active_shifts(c, location_id)
+        usual = usual_shift_enabled(c, user["company_id"])
+    return {
+        "day": selected_day,
+        "summary": summary,
+        "rows": rows,
+        "stale_open": stale_open,
+        "shifts": shifts,
+        "usual_shift_enabled": usual,
+    }
+
+
+def checkin_now() -> datetime:
+    """The check-in time. A separate function, so a test can set the clock of a check-in."""
+    return utcnow()
 
 
 @app.post("/api/attendance/checkin")
 def check_in(body: CheckBody, user=Depends(current_user)):
-    today = local_today().isoformat()
-    stamp = utcnow().isoformat()
+    now = checkin_now()
+    today = now.astimezone(LOCAL_TZ).date().isoformat()
+    stamp = now.isoformat()
     with engine.begin() as c:
         emp = (
             c.execute(
@@ -1108,6 +1257,12 @@ def check_in(body: CheckBody, user=Depends(current_user)):
             raise HTTPException(
                 409, f"Still checked in from {open_row['day']}. Record that check-out first, then check in again."
             )
+        # The running shift of the site. A site with no shifts records no shift, as before.
+        usual = emp["default_shift_id"] if usual_shift_enabled(c, user["company_id"]) else None
+        picked = pick_shift(active_shifts(c, body.location_id), now.astimezone(LOCAL_TZ), usual)
+        shift = picked[0] if picked else None
+        if picked and same_shift_instance(c, body.employee_id, shift["id"], picked[1]):
+            raise HTTPException(409, "Already checked in to this shift today.")
         prior_shifts = c.execute(
             text(
                 "SELECT COUNT(*) FROM demo_attendance WHERE employee_id=:employee AND (day=:day OR check_out>=:midnight) AND status='completed'"
@@ -1132,6 +1287,7 @@ def check_in(body: CheckBody, user=Depends(current_user)):
             {"employee": body.employee_id, "location": body.location_id, "day": today},
         ).scalar()
         if waiting:
+            record_id = waiting
             c.execute(
                 text(
                     "UPDATE demo_attendance SET status='checked_in',check_in=:cin,check_out=NULL,source='live demo' WHERE id=:id"
@@ -1139,25 +1295,50 @@ def check_in(body: CheckBody, user=Depends(current_user)):
                 {"id": waiting, "cin": stamp},
             )
         else:
+            record_id = secrets.token_hex(12)
             c.execute(
                 text(
-                    "INSERT INTO demo_attendance VALUES (:id,:employee,:location,:day,'checked_in',:cin,NULL,'live demo')"
+                    "INSERT INTO demo_attendance (id,employee_id,location_id,day,status,check_in,check_out,source) "
+                    "VALUES (:id,:employee,:location,:day,'checked_in',:cin,NULL,'live demo')"
                 ),
                 {
-                    "id": secrets.token_hex(12),
+                    "id": record_id,
                     "employee": body.employee_id,
                     "location": body.location_id,
                     "day": today,
                     "cin": stamp,
                 },
             )
+        c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": record_id})
+        if shift:
+            # A copy of the name and times: an admin edit of the shift later does not change this record.
+            c.execute(
+                text(
+                    "INSERT INTO demo_attendance_shifts (attendance_id,shift_id,shift_label,shift_start,shift_end) "
+                    "VALUES (:id,:shift,:label,:start,:end)"
+                ),
+                {
+                    "id": record_id,
+                    "shift": shift["id"],
+                    "label": shift["label"],
+                    "start": shift["shift_start"],
+                    "end": shift["shift_end"],
+                },
+            )
         details = body.model_dump()
         details["prior_shifts"] = prior_shifts
+        details["shift_id"] = shift["id"] if shift else None
         if adhoc:
             details["adhoc"] = True
             details["home_location_id"] = emp["location_id"]
         audit(c, user, "attendance.checkin", details)
-        result = {"employee_id": body.employee_id, "name": emp["name"], "status": "checked_in", "check_in": stamp}
+        result = {
+            "employee_id": body.employee_id,
+            "name": emp["name"],
+            "status": "checked_in",
+            "check_in": stamp,
+            "shift": shift,
+        }
         if adhoc:
             result["adhoc"] = True
             result["home_location_id"] = emp["location_id"]
@@ -1206,9 +1387,28 @@ def check_out(body: CheckBody, user=Depends(current_user)):
         return result
 
 
-def _clock(hhmm: str) -> dt_time:
-    hour, minute = (int(part) for part in hhmm.split(":"))
-    return dt_time(hour, minute)
+_clock = clock
+
+
+def same_shift_instance(c, employee_id: str, shift_id: str, start: datetime) -> bool:
+    """True when the guard already has a record for this shift with the same start."""
+    rows = c.execute(
+        text(
+            "SELECT a.check_in,sh.shift_start,sh.shift_end FROM demo_attendance a"
+            + SHIFT_JOIN
+            + "WHERE a.employee_id=:employee AND sh.shift_id=:shift AND a.check_in IS NOT NULL "
+            "AND a.status IN ('checked_in','completed') AND a.day>=:since"
+        ),
+        {"employee": employee_id, "shift": shift_id, "since": (start.date() - timedelta(days=2)).isoformat()},
+    ).mappings()
+    for row in rows:
+        try:
+            other = instance_start(row["shift_start"], row["shift_end"], as_local(row["check_in"], LOCAL_TZ))
+        except (ValueError, TypeError):
+            continue  # an unreadable stored time cannot match
+        if other == start:
+            return True
+    return False
 
 
 def fmt_clock(value: datetime) -> str:
@@ -1224,22 +1424,8 @@ def shift_window(shifts: list[dict], day: date, check_in_hhmm: str) -> tuple[dat
     an overnight shift (22:00-06:00, with a check-in at 01:00). End = start + duration; a shift whose
     end is not after its start runs past midnight.
     """
-    if not shifts:
-        return None
-    check_in = datetime.combine(day, _clock(check_in_hhmm), tzinfo=LOCAL_TZ)
-    best: tuple[tuple[timedelta, datetime], datetime, datetime] | None = None
-    for shift in shifts:
-        start_time, end_time = _clock(shift["shift_start"]), _clock(shift["shift_end"])
-        duration = datetime.combine(day, end_time) - datetime.combine(day, start_time)
-        if duration <= timedelta(0):
-            duration += timedelta(days=1)
-        for offset in (-1, 0, 1):
-            start = datetime.combine(day + timedelta(days=offset), start_time, tzinfo=LOCAL_TZ)
-            key = (abs(start - check_in), start)
-            if best is None or key < best[0]:
-                best = (key, start, start + duration)
-    assert best is not None
-    return best[1], best[2]
+    picked = nearest_shift(shifts, datetime.combine(day, _clock(check_in_hhmm), tzinfo=LOCAL_TZ))
+    return None if picked is None else (picked[1], picked[2])
 
 
 def location_shift_rows(c, location_id: str) -> list[dict]:
@@ -1247,7 +1433,10 @@ def location_shift_rows(c, location_id: str) -> list[dict]:
     rows = [
         dict(r)
         for r in c.execute(
-            text("SELECT shift_start,shift_end FROM demo_location_shifts WHERE location_id=:id ORDER BY position"),
+            text(
+                "SELECT shift_start,shift_end FROM demo_location_shifts WHERE location_id=:id AND active=1 "
+                "ORDER BY position"
+            ),
             {"id": location_id},
         ).mappings()
     ]
@@ -1453,7 +1642,7 @@ def unrecorded_today(c, user: dict, location_id: str = "") -> list[dict]:
     today = local_today().isoformat()
     params = {"day": today, **scope_params(user)}
     sql = (
-        "SELECT e.id employee_id,e.name employee_name,e.location_id,l.name location_name "
+        "SELECT e.id employee_id,e.name employee_name,e.default_shift_id,e.location_id,l.name location_name "
         "FROM demo_employees e JOIN demo_locations l ON l.id=e.location_id "
         "WHERE e.active=1 AND l.active=1 AND e.company_id=:__company AND "
         + scoped_sql(user, "e.location_id")
@@ -1464,7 +1653,15 @@ def unrecorded_today(c, user: dict, location_id: str = "") -> list[dict]:
         sql += " AND e.location_id=:location"
         params["location"] = location_id
     return [
-        {**dict(r), "day": today, "status": "not_in", "check_in": None, "check_out": None, "source": "not recorded"}
+        {
+            **dict(r),
+            **NO_SHIFT,
+            "day": today,
+            "status": "not_in",
+            "check_in": None,
+            "check_out": None,
+            "source": "not recorded",
+        }
         for r in c.execute(text(sql), params).mappings()
     ]
 
@@ -1484,11 +1681,12 @@ def monthly_report(
     params = {"month": month + "-%", **scope_params(user)}
     scope = scoped_sql(user, "a.location_id")
     sql = f"""
-      SELECT a.day,a.employee_id,e.name employee_name,a.location_id,l.name location_name,
-             a.status,a.check_in,a.check_out,a.source
+      SELECT a.day,a.employee_id,e.name employee_name,e.default_shift_id,a.location_id,l.name location_name,
+             a.status,a.check_in,a.check_out,a.source,{SHIFT_COLUMNS}
       FROM demo_attendance a
       JOIN demo_employees e ON e.id=a.employee_id
       JOIN demo_locations l ON l.id=a.location_id
+      {SHIFT_JOIN}
       WHERE a.day LIKE :month AND {scope}
     """
     with engine.connect() as c:
@@ -1576,17 +1774,36 @@ def month_summary(
     """Whole-month totals (no row limit) for the Month report and its location detail."""
     params = {"month": month + "-%", **scope_params(user)}
     sql = (
-        "SELECT day,location_id,status,check_in,check_out FROM demo_attendance WHERE day LIKE :month AND "
-        + scoped_sql(user, "location_id")
+        "SELECT a.day,a.employee_id,a.location_id,a.status,a.check_in,a.check_out,"
+        + SHIFT_COLUMNS
+        + " FROM demo_attendance a"
+        + SHIFT_JOIN
+        + "WHERE a.day LIKE :month AND "
+        + scoped_sql(user, "a.location_id")
     )
+    site_shifts: list[dict] = []
+    expected: dict | None = None
     with engine.connect() as c:
         if location_id:
             require_location_access(c, user, location_id)
-            sql += " AND location_id=:location"
+            sql += " AND a.location_id=:location"
             params["location"] = location_id
         rows = list(c.execute(text(sql), params).mappings().all())
         if includes_today(month, None):
             rows += unrecorded_today(c, user, location_id)
+        usual = usual_shift_enabled(c, user["company_id"])
+        if location_id:
+            site_shifts = active_shifts(c, location_id)
+            if usual:
+                expected = {}
+                for r in c.execute(
+                    text(
+                        "SELECT id,default_shift_id FROM demo_employees WHERE active=1 AND location_id=:location "
+                        "AND default_shift_id IS NOT NULL"
+                    ),
+                    {"location": location_id},
+                ).mappings():
+                    expected.setdefault(r["default_shift_id"], set()).add(r["id"])
     locations = [loc for loc in location_rows(user) if not location_id or loc["id"] == location_id]
     totals = _new_bucket()
     by_location = {
@@ -1600,25 +1817,76 @@ def month_summary(
         for loc in locations
     }
     by_day: dict = {}
+    by_day_shift: dict = {}
     for row in rows:
         _tally(totals, row)
         if row["location_id"] in by_location:
             _tally(by_location[row["location_id"]], row)
         if location_id:
             _tally(by_day.setdefault(row["day"], _new_bucket(day=row["day"])), row)
+            if row["status"] in ("checked_in", "completed"):
+                by_day_shift.setdefault(row["day"], {}).setdefault(row.get("shift_id"), []).append(row)
+    days = []
+    for d in sorted(by_day, reverse=True):
+        day_bucket = _finish(by_day[d])
+        if location_id:
+            day_bucket["shifts"] = day_shift_entries(by_day_shift.get(d, {}), site_shifts, expected)
+        days.append(day_bucket)
     return {
         "month": month,
         "location_id": location_id or None,
+        "usual_shift_enabled": usual,
         "totals": _finish(totals),
         "locations": [_finish(b) for b in by_location.values()],
-        "days": [_finish(by_day[d]) for d in sorted(by_day, reverse=True)],
+        "days": days,
     }
+
+
+def day_shift_entries(groups: dict, site_shifts: list[dict], expected: dict | None) -> list[dict]:
+    """One entry for each shift that had check-in records on one day, in the site's shift order.
+
+    Records with no shift (old records) are one entry with shift_id null, last. `expected` is
+    the active guards with that usual shift when the setting is on, else null; `not_in` is how
+    many of them have no record in that shift.
+    """
+    order = {s["id"]: i for i, s in enumerate(site_shifts)}
+    entries = []
+    for shift_id, records in groups.items():
+        first = records[0]
+        came = {r["employee_id"] for r in records}
+        usual = None if expected is None or shift_id is None else expected.get(shift_id, set())
+        entries.append(
+            {
+                "shift_id": shift_id,
+                "label": first.get("shift_label") if shift_id else None,
+                "shift_start": first.get("shift_start") if shift_id else None,
+                "shift_end": first.get("shift_end") if shift_id else None,
+                "records": len(records),
+                "completed": sum(r["status"] == "completed" for r in records),
+                "checked_in": sum(r["status"] == "checked_in" for r in records),
+                "not_in": len(usual - came) if usual is not None else 0,
+                "expected": len(usual) if usual is not None else None,
+            }
+        )
+    entries.sort(
+        key=lambda e: (
+            e["shift_id"] is None,
+            order.get(e["shift_id"], len(order)),
+            e["shift_start"] or "",
+            e["shift_id"] or "",
+        )
+    )
+    return entries
 
 
 def export_rows(month, day, location_id, user):
     params = {"month": month + "-%", **scope_params(user)}
     sql = (
-        "SELECT a.day,e.id employee_id,e.name,l.name location,a.status,a.check_in,a.check_out,a.source FROM demo_attendance a JOIN demo_employees e ON e.id=a.employee_id JOIN demo_locations l ON l.id=a.location_id WHERE a.day LIKE :month AND "
+        "SELECT a.day,e.id employee_id,e.name,l.name location,a.status,a.check_in,a.check_out,a.source,"
+        "sh.shift_label,sh.shift_start,sh.shift_end FROM demo_attendance a "
+        "JOIN demo_employees e ON e.id=a.employee_id JOIN demo_locations l ON l.id=a.location_id"
+        + SHIFT_JOIN
+        + "WHERE a.day LIKE :month AND "
         + scoped_sql(user, "a.location_id")
     )
     with engine.connect() as c:
@@ -1632,7 +1900,11 @@ def export_rows(month, day, location_id, user):
             sql += " AND a.location_id=:location"
             params["location"] = location_id
         sql += " ORDER BY a.day,e.id"
-        rows = [dict(r) for r in c.execute(text(sql), params).mappings()]
+        rows = []
+        for r in c.execute(text(sql), params).mappings():
+            row = dict(r)
+            row["shift"] = shift_name(row.pop("shift_label"), row.pop("shift_start"), row.pop("shift_end"))
+            rows.append(row)
         if includes_today(month, day):
             rows += [
                 {
@@ -1644,6 +1916,7 @@ def export_rows(month, day, location_id, user):
                     "check_in": None,
                     "check_out": None,
                     "source": r["source"],
+                    "shift": "",
                 }
                 for r in unrecorded_today(c, user, location_id)
             ]
@@ -1669,7 +1942,9 @@ def export_csv(
     rows = export_rows(month, day, location_id, user)
     output = io.StringIO()
     writer = csv.DictWriter(
-        output, fieldnames=["day", "employee_id", "name", "location", "status", "check_in", "check_out", "source"]
+        output,
+        # "shift" is last, so readers that use the column order of older files keep working.
+        fieldnames=["day", "employee_id", "name", "location", "status", "check_in", "check_out", "source", "shift"],
     )
     writer.writeheader()
     writer.writerows({key: csv_cell_safe(value) for key, value in row.items()} for row in rows)
@@ -1832,6 +2107,33 @@ def settings(user=Depends(current_user)):
     }
 
 
+@app.get("/api/settings/attendance-rules")
+def attendance_rules(user=Depends(current_user)):
+    """The attendance rules of the user's company. Admins and supervisors can read them."""
+    with engine.connect() as c:
+        return {"usual_shift_enabled": usual_shift_enabled(c, user["company_id"])}
+
+
+@app.patch("/api/settings/attendance-rules")
+def update_attendance_rules(body: AttendanceRulesBody, user=Depends(current_user)):
+    """Admin only. "Usual shift" shows each guard under the usual shift; it never blocks a check-in."""
+    if user["role"] != "admin":
+        raise HTTPException(403, "Admin required")
+    with engine.begin() as c:
+        before = usual_shift_enabled(c, user["company_id"])
+        c.execute(
+            text("UPDATE demo_companies SET usual_shift_enabled=:value WHERE id=:id"),
+            {"value": 1 if body.usual_shift_enabled else 0, "id": user["company_id"]},
+        )
+        audit(
+            c,
+            user,
+            "settings.attendance_rules",
+            {"usual_shift_enabled": {"before": before, "after": body.usual_shift_enabled}},
+        )
+    return {"usual_shift_enabled": body.usual_shift_enabled}
+
+
 @app.patch("/api/settings/profile")
 def update_profile(body: ProfileBody, user=Depends(current_user)):
     with engine.begin() as c:
@@ -1933,25 +2235,76 @@ def replace_location_shifts(location_id: str, body: LocationShiftsBody, user=Dep
         # level regardless of endpoint code - a pre-existing demo-mode limitation
         # that applies to every multi-statement endpoint, not specific to this one.
         require_location_access(c, user, location_id, lock=True)
-        before = [
+        stored = [
             dict(r)
             for r in c.execute(
                 text(
-                    "SELECT label,shift_start,shift_end FROM demo_location_shifts WHERE location_id=:id ORDER BY position"
+                    "SELECT id,label,shift_start,shift_end,position,active FROM demo_location_shifts "
+                    "WHERE location_id=:id ORDER BY position"
                 ),
                 {"id": location_id},
             ).mappings()
         ]
-        c.execute(text("DELETE FROM demo_location_shifts WHERE location_id=:id"), {"id": location_id})
-        insert_shift_rows(c, location_id, body.shifts)
+        active = {r["id"]: r for r in stored if r["active"]}
+        before = [{k: r[k] for k in ("id", "label", "shift_start", "shift_end")} for r in active.values()]
+        for row in body.shifts:
+            if row.id and row.id not in active:
+                raise HTTPException(400, SHIFT_NOT_AT_SITE)
+        kept = {row.id for row in body.shifts if row.id}
+        retired, deleted = [], []
+        for shift_id in active:
+            if shift_id in kept:
+                continue
+            if shift_has_links(c, shift_id):
+                # Records and guards point to this shift: keep it, but inactive, so history keeps its name.
+                c.execute(text("UPDATE demo_location_shifts SET active=0 WHERE id=:id"), {"id": shift_id})
+                c.execute(
+                    text("UPDATE demo_employees SET default_shift_id=NULL WHERE default_shift_id=:id"), {"id": shift_id}
+                )
+                retired.append(shift_id)
+            else:
+                c.execute(text("DELETE FROM demo_location_shifts WHERE id=:id"), {"id": shift_id})
+                deleted.append(shift_id)
+        # Positions are unique for each site, inactive rows too. Move the rows out of the way
+        # first, then give the active shifts 0..n-1 and the inactive ones the places after 1000.
+        remaining = [r for r in stored if r["id"] not in deleted]
+        for index, row in enumerate(remaining):
+            c.execute(
+                text("UPDATE demo_location_shifts SET position=:p WHERE id=:id"), {"p": 100000 + index, "id": row["id"]}
+            )
+        for position, row in enumerate(body.shifts):
+            if row.id:
+                c.execute(
+                    text(
+                        "UPDATE demo_location_shifts SET label=:label,shift_start=:start,shift_end=:end,position=:p "
+                        "WHERE id=:id"
+                    ),
+                    {"label": row.label, "start": row.shift_start, "end": row.shift_end, "p": position, "id": row.id},
+                )
+            else:
+                insert_shift_row(c, location_id, row, position)
+        inactive = [r["id"] for r in remaining if not r["active"] or r["id"] in retired]
+        for index, shift_id in enumerate(inactive):
+            c.execute(
+                text("UPDATE demo_location_shifts SET position=:p WHERE id=:id"), {"p": 1000 + index, "id": shift_id}
+            )
         sync_legacy_shift_pair(c, location_id, body.shifts)
+        after = active_shifts(c, location_id)
         audit(
             c,
             user,
             "settings.location.shifts",
-            {"location_id": location_id, "before": before, "after": [s.model_dump() for s in body.shifts]},
+            {"location_id": location_id, "before": before, "after": after, "inactive": retired},
         )
-    return {"id": location_id, "shifts": [s.model_dump() for s in body.shifts]}
+    return {"id": location_id, "shifts": after}
+
+
+def shift_has_links(c, shift_id: str) -> bool:
+    """True when an attendance record or a guard's usual shift points to this shift."""
+    return bool(
+        c.execute(text("SELECT 1 FROM demo_attendance_shifts WHERE shift_id=:id"), {"id": shift_id}).first()
+        or c.execute(text("SELECT 1 FROM demo_employees WHERE default_shift_id=:id"), {"id": shift_id}).first()
+    )
 
 
 @app.delete("/api/settings/locations/{location_id}")
