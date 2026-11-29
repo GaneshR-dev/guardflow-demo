@@ -21,6 +21,31 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Clear shift names (#52) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-names
+- Request: Give each shift a clear name from its start time. Let the admin change the name. Show the name with the times everywhere (issue #52).
+- Name rule: start 04:00–10:59 "Morning shift", 11:00–15:59 "Afternoon shift", 16:00–19:59 "Evening shift", 20:00–03:59 "Night shift".
+- Name rule: a label wins. Same names in one site get " 2", " 3". Maximum 20 characters. An empty name = no label.
+- Decision by Claude Code: "Morning shift", not "Morning" as the issue said, so that a name is clear alone.
+- Decision by Claude Code: an empty name is not a 422 (the issue said 422). It clears the label, and the suggested name shows.
+- Changed (backend): `backend/demo_shifts.py` (`suggest_shift_name()`, `display_names()`, `with_names()`, `clean_label()`, `MAX_SHIFT_LABEL = 20`).
+- Changed (backend): `backend/demo_app.py` (`name` on each shift in API answers; the check-in copy stores the display name; PUT shifts: trim, empty → null, more than 20 → 422).
+- Changed (backend): old records with no label get the suggested name in reports, Excel, CSV and rows. No database change.
+- Changed (frontend): `lib/shiftNames.ts` (new), `lib/shift.ts`, `lib/format.ts`, `types/api.ts`.
+- Changed (frontend): "Name" field (48 px) in each shift row (`ShiftFields.tsx`, `ShiftSheet.tsx`). It follows the start time until the admin types, and shows the numbered display name.
+- Changed (frontend): more than 20 characters shows "Use 20 letters or fewer." and disables Save.
+- Changed (frontend): "<name> · <start> – <end>" in the Sites list and the site screen (`SiteRow.tsx`, `SiteScreen.tsx`).
+- Changed (frontend): names in Attendance, Reports Day, Site detail, Guard sheet, Edit times and the toasts.
+- Changed (docs): `docs/GLOSSARY.md` (shift name and the 4 default names), `docs/UI-GUIDE.md` (shift sheet name field, names in the app).
+- Reviews: security review → no problems. 1 test gap (formula in exports) closed with a test.
+- Reviews: design review → 0 must fix; 1 should fix and 1 note fixed. 2 notes kept: a 7-line card for a site with 5 shifts fits at 390 px; "letters" also counts spaces.
+- Tests: `tests/test_shift_names.py` (new) and changes to old tests. `python -m pytest -q tests/` → 231 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 291 passed (25 files).
+- Tests: browser at 390 px with the real API: HSR Layout shows "Morning shift", "Night shift", "Morning shift 2" on the site screen and in the sheet.
+- Tests: browser: a 21-character name shows the error and disables Save. Nothing was saved.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI). Merge this PR after #61.
+- Open items: the number rule is case-sensitive ("Gate A" and "gate a" get no number).
+- Open items: the local demo database has 3 shifts at HSR Layout. Another collaborator added them during tests.
+
 ## 2026-11-29 · Buffer time for check-in and check-out (#46) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/buffer-time
 - Request: Add a company check-in buffer and check-out buffer. Keep the real times and give billed times to the reports (issue #46).
 - Owner decisions: a check-in from start − buffer to start + buffer is on time and is billed from the shift start.

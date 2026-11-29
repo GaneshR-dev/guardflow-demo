@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { shortLoc } from '@/lib/format';
 import { useAttendanceRules } from '@/lib/rules';
-import { shiftName, shiftTimes } from '@/lib/shift';
+import { shiftName, shiftTimes, withNames } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import type { AddGuardAnswer, Employee, Location, Shift } from '@/types/api';
 import { useSingleSubmit } from '@/lib/useSingleSubmit';
@@ -65,8 +65,8 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
   // of the rule hides the field; the guard then keeps the usual shift that the server has.
   const rules = useAttendanceRules();
   const siteShifts = (site ? site.shifts : sites.find((l) => l.id === values.site)?.shifts) || [];
-  const shiftChoices = siteShifts
-    .filter((x): x is Shift & { id: string } => !!x.id)
+  const shiftChoices = withNames(siteShifts)
+    .filter((x): x is Shift & { id: string; name: string } => !!x.id)
     .sort((a, b) => a.shift_start.localeCompare(b.shift_start));
   const askShift = !!rules.data?.usual_shift_enabled && shiftChoices.length > 0;
 
@@ -174,7 +174,7 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
                 ...shiftChoices.map((x) => ({
                   id: x.id,
                   name: shiftName(x),
-                  times: x.label?.trim() ? shiftTimes(x) : '',
+                  times: shiftTimes(x),
                 })),
                 { id: 'none', name: 'No fixed shift', times: '' },
               ].map((o) => (

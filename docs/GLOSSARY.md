@@ -11,6 +11,11 @@ The old app (`attendance-app.js`) does not change. Each screen gets these words 
 | Guard | A person whose attendance the app records. | employee, staff, worker |
 | Site | A place where guards work, for example a client branch. | location, branch |
 | Shift | A time window at a site, for example 9:00 am – 6:00 pm (IST). | duty (as a noun) |
+| Shift name | The name of a shift, for example "Night shift" or "Gate A". 20 letters or fewer. Shown as "Night shift · 8:00 pm – 8:00 am". | — |
+| Morning shift | Default name of a shift that starts from 4:00 am to 10:59 am. | — |
+| Afternoon shift | Default name of a shift that starts from 11:00 am to 3:59 pm. | — |
+| Evening shift | Default name of a shift that starts from 4:00 pm to 7:59 pm. | — |
+| Night shift | Default name of a shift that starts from 8:00 pm to 3:59 am. | — |
 | Now | Badge on the shift that runs at this time. | — |
 | Usual shift | The shift that a guard normally works. Optional. The guard can still check in to any shift. | default shift, "fixed shift" alone (use only "No fixed shift") |
 | Expected | Header count of guards with this usual shift before the shift starts, for example "11 expected". | due, planned |

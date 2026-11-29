@@ -1,6 +1,6 @@
 // Groups the attendance of one site and one day by shift. Pure functions, so they are easy to test.
 // The rules are in docs/UI-GUIDE.md ("Attendance screen").
-import { minutes } from '@/lib/shift';
+import { minutes, withNames } from '@/lib/shift';
 import type { AttendanceRecord, SiteShift } from '@/types/api';
 import { matchesSearch, type StatusFilter } from './filters';
 
@@ -90,7 +90,7 @@ export function shiftSections({ rows, shifts, usualShift, now }: Input): ShiftSe
 
   // A record can belong to a shift that an admin removed today: it gets its own section from the
   // shift name and times that were copied at check-in.
-  const all: SiteShift[] = [...shifts];
+  const all: SiteShift[] = withNames(shifts);
   for (const r of records)
     if (r.shift_id && !all.some((s) => s.id === r.shift_id))
       all.push({

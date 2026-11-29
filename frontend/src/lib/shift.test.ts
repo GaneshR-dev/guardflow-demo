@@ -3,12 +3,20 @@ import {
   addDay,
   billedText,
   checkoutNextDay,
+  changeShiftRow,
   clock,
+  displayNames,
   endsNextDay,
+  newShiftRow,
   shiftFor,
+  shiftName,
+  shiftNameTimes,
   shiftProblem,
   shiftRowsBody,
   shiftRowsProblem,
+  suggestShiftName,
+  syncShiftNames,
+  withNames,
 } from './shift';
 
 const DAY_SHIFT = [{ shift_start: '09:00', shift_end: '18:00' }];
@@ -80,7 +88,7 @@ describe('shiftProblem and the check-out day', () => {
 });
 
 describe('shiftRowsProblem', () => {
-  const row = (start: string, end: string, key = 0) => ({ key, start, end });
+  const row = (start: string, end: string, key = 0) => ({ key, start, end, label: '', named: false });
   test('empty rows are not shifts', () => {
     expect(shiftRowsProblem([])).toBeNull();
     expect(shiftRowsProblem([row('', '')])).toBeNull();
@@ -97,9 +105,11 @@ describe('shiftRowsProblem', () => {
     );
   });
   test('the body has only the filled rows and keeps the labels', () => {
-    expect(shiftRowsBody([{ key: 1, label: 'Day', start: '09:00', end: '18:00' }, row('', '')])).toEqual([
-      { label: 'Day', shift_start: '09:00', shift_end: '18:00' },
-    ]);
+    expect(shiftRowsBody([{ key: 1, label: ' Day ', named: true, start: '09:00', end: '18:00' }, row('', '')])).toEqual(
+      [{ label: 'Day', shift_start: '09:00', shift_end: '18:00' }],
+    );
+    // An empty name field sends no label: the server then uses the suggested name.
+    expect(shiftRowsBody([row('09:00', '18:00')])).toEqual([{ label: null, shift_start: '09:00', shift_end: '18:00' }]);
     expect(endsNextDay('22:00', '06:00')).toBe(true);
     expect(endsNextDay('09:00', '18:00')).toBe(false);
   });
@@ -125,5 +135,102 @@ describe('billedText', () => {
     expect(billedText({ check_in: IN, check_out: null, billed_check_in: start, billed_check_out: null })).toBe(
       'Billed from 8:00 pm',
     );
+  });
+});
+
+describe('shift names (issue #52)', () => {
+  test('the suggested name at each edge', () => {
+    const cases: [string, string][] = [
+      ['03:59', 'Night shift'],
+      ['04:00', 'Morning shift'],
+      ['10:59', 'Morning shift'],
+      ['11:00', 'Afternoon shift'],
+      ['15:59', 'Afternoon shift'],
+      ['16:00', 'Evening shift'],
+      ['19:59', 'Evening shift'],
+      ['20:00', 'Night shift'],
+      ['00:00', 'Night shift'],
+    ];
+    for (const [start, name] of cases) expect(suggestShiftName(start)).toBe(name);
+    expect(suggestShiftName('')).toBe('');
+    expect(suggestShiftName(null)).toBe('');
+  });
+
+  test('a second shift with the same name gets " 2", then " 3", in position order', () => {
+    expect(
+      displayNames([
+        { label: null, shift_start: '06:00' },
+        { label: '  ', shift_start: '08:00' },
+        { label: 'Gate A', shift_start: '14:00' },
+        { label: 'Morning shift', shift_start: '20:00' },
+        { label: null, shift_start: '22:00' },
+      ]),
+    ).toEqual(['Morning shift', 'Morning shift 2', 'Gate A', 'Morning shift 3', 'Night shift']);
+  });
+
+  test('withNames keeps the server name; shiftName falls back to the label, then the suggestion', () => {
+    expect(
+      withNames([
+        { name: 'From server', label: null, shift_start: '06:00' },
+        { label: null, shift_start: '07:00' },
+      ]).map((s) => s.name),
+    ).toEqual(['From server', 'Morning shift 2']);
+    expect(shiftName({ label: null, shift_start: '20:00', shift_end: '08:00' })).toBe('Night shift');
+    expect(shiftName({ label: 'Gate', shift_start: '20:00', shift_end: '08:00' })).toBe('Gate');
+    expect(shiftName({ name: 'Night shift 2', label: null, shift_start: '20:00', shift_end: '08:00' })).toBe(
+      'Night shift 2',
+    );
+    expect(shiftNameTimes({ label: null, shift_start: '20:00', shift_end: '08:00' })).toBe(
+      'Night shift · 8:00 pm – 8:00 am',
+    );
+  });
+
+  test('the name field follows the start time until the admin types', () => {
+    let r = newShiftRow();
+    expect(r.label).toBe('');
+    r = changeShiftRow(r, { start: '21:00' });
+    expect(r.label).toBe('Night shift');
+    r = changeShiftRow(r, { start: '07:00' });
+    expect(r.label).toBe('Morning shift');
+    r = changeShiftRow(r, { label: 'Gate A' });
+    r = changeShiftRow(r, { start: '21:00' });
+    expect(r.label).toBe('Gate A');
+    // A saved shift with a name keeps it; one with no name shows the suggestion and follows the start.
+    expect(newShiftRow({ id: 's1', label: 'Gate B', shift_start: '06:00', shift_end: '14:00' })).toMatchObject({
+      label: 'Gate B',
+      named: true,
+    });
+    const plain = newShiftRow({ id: 's2', label: null, shift_start: '06:00', shift_end: '14:00' });
+    expect(plain).toMatchObject({ label: 'Morning shift', named: false });
+    expect(changeShiftRow(plain, { start: '16:30' }).label).toBe('Evening shift');
+  });
+
+  test('a name over 20 characters is a problem under the name field', () => {
+    const row = { key: 1, start: '09:00', end: '18:00', label: 'a'.repeat(20), named: true };
+    expect(shiftRowsProblem([row])).toBeNull();
+    expect(shiftRowsProblem([{ ...row, label: ` ${'a'.repeat(20)} ` }])).toBeNull();
+    expect(shiftRowsProblem([{ ...row, label: 'a'.repeat(21) }])).toEqual({
+      row: 0,
+      text: 'Use 20 letters or fewer.',
+      field: 'name',
+    });
+    // Also on a row with no times yet, so the error shows at once.
+    expect(shiftRowsProblem([{ ...row, start: '', end: '', label: 'a'.repeat(21) }])?.field).toBe('name');
+  });
+
+  test('syncShiftNames: a name that the admin did not type is the display name, with the number', () => {
+    const r = (start: string, label = '', named = false) => ({ key: 0, start, end: '', label, named });
+    expect(syncShiftNames([r('06:00'), r('20:00'), r('08:00'), r('')]).map((x) => x.label)).toEqual([
+      'Morning shift',
+      'Night shift',
+      'Morning shift 2',
+      '',
+    ]);
+    // A typed name stays and counts for the numbers.
+    expect(syncShiftNames([r('06:00', 'Gate', true), r('07:00'), r('08:00')]).map((x) => x.label)).toEqual([
+      'Gate',
+      'Morning shift',
+      'Morning shift 2',
+    ]);
   });
 });

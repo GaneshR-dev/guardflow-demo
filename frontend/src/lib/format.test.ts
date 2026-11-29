@@ -10,6 +10,7 @@ import {
   locCity,
   plural,
   shiftLabel,
+  shiftLines,
   shortLoc,
   istDay,
   toHHMM,
@@ -57,7 +58,10 @@ describe('format', () => {
 
   test('shiftLabel uses the shift list, then the old single pair', () => {
     expect(shiftLabel(loc())).toBe('No shift set');
-    expect(shiftLabel(loc({ shift_start: '08:00', shift_end: '20:00' }))).toBe('8:00 am - 8:00 pm IST');
+    expect(shiftLabel(loc({ shift_start: '08:00', shift_end: '20:00' }))).toBe('Morning shift · 8:00 am – 8:00 pm');
+    expect(shiftLabel(loc({ shifts: [{ label: 'Gate A', shift_start: '20:00', shift_end: '08:00' }] }))).toBe(
+      'Gate A · 8:00 pm – 8:00 am',
+    );
     expect(
       shiftLabel(
         loc({
@@ -68,6 +72,24 @@ describe('format', () => {
         }),
       ),
     ).toBe('2 shifts');
+  });
+
+  test('shiftLines: one line for each shift, with the server name or the numbered suggestion', () => {
+    expect(
+      shiftLines(
+        loc({
+          shifts: [
+            { label: null, shift_start: '06:00', shift_end: '14:00' },
+            { label: null, shift_start: '08:00', shift_end: '16:00' },
+            { name: 'Night shift', label: null, shift_start: '22:00', shift_end: '06:00' },
+          ],
+        }),
+      ),
+    ).toEqual([
+      'Morning shift · 6:00 am – 2:00 pm',
+      'Morning shift 2 · 8:00 am – 4:00 pm',
+      'Night shift · 10:00 pm – 6:00 am',
+    ]);
   });
 
   test('short day and month', () => {

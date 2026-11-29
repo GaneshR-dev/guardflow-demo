@@ -12,7 +12,7 @@ import { Button } from '@/components/ui/button';
 import { Page } from '@/layout/AppShell';
 import { api } from '@/lib/api';
 import { fmtShift, locCity, locationShifts, plural, shortLoc } from '@/lib/format';
-import { endsNextDay } from '@/lib/shift';
+import { endsNextDay, withNames } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import { SettingsRow } from '../settings/SettingsRow';
 import { errorText, useRefreshSites, useSites } from './data';
@@ -75,7 +75,7 @@ export function SiteScreen() {
     );
 
   const off = !site.active;
-  const shifts = locationShifts(site);
+  const shifts = withNames(locationShifts(site));
   const place = [locCity(site.name), site.area].filter(Boolean).join(' · ');
   const disabledGuards = Number(site.disabled_count || 0);
 
@@ -126,9 +126,7 @@ export function SiteScreen() {
           <ul className="flex flex-col gap-1.5">
             {shifts.map((s) => (
               <li key={`${s.shift_start}-${s.shift_end}`} className="text-[15px]">
-                <span className="font-semibold">
-                  {fmtShift(s.shift_start)} – {fmtShift(s.shift_end)}
-                </span>{' '}
+                <span className="font-semibold">{s.name}</span> · {fmtShift(s.shift_start)} – {fmtShift(s.shift_end)}{' '}
                 <span className="text-muted-foreground">
                   IST{endsNextDay(s.shift_start, s.shift_end) ? ' · Ends the next day' : ''}
                 </span>

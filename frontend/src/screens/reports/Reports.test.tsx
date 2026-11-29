@@ -298,6 +298,27 @@ describe('Reports by shift', () => {
     expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Available']);
   });
 
+  test('Day: an old entry with no shift name gets the suggested name (#52); the times show under it', async () => {
+    reply('GET /api/reports/monthly', {
+      status: 200,
+      body: {
+        ...DAY,
+        rows: [
+          inShift('EMP1', 'Kiran S', 'completed', { ...NIGHT_S, shift_label: null }, '2026-11-17T14:35:00Z'),
+          inShift('EMP2', 'Arjun', 'completed', DAY_S, '2026-11-17T02:40:00Z'),
+        ],
+      },
+    });
+    show();
+    await screen.findByText('Kiran S');
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Day shift',
+      'Night shift',
+    ]);
+    const night = screen.getByRole('region', { name: 'Night shift' });
+    expect(within(night).getByRole('button', { name: /^Night shift/ })).toHaveTextContent('8:00 pm – 8:00 am');
+  });
+
   test('Day, usual shift on: a guard with no entry goes under the usual shift; else Available', async () => {
     const rows = [
       ...BY_SHIFT.rows,

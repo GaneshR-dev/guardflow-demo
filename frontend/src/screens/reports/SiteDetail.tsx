@@ -9,7 +9,7 @@ import { ScreenError } from '@/components/ScreenError';
 import { Page } from '@/layout/AppShell';
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { fmtMonth, fmtShortDay, locationShifts, locCity, plural, shortLoc, todayISO } from '@/lib/format';
-import { shiftTimes } from '@/lib/shift';
+import { shiftName, shiftTimes } from '@/lib/shift';
 import { cn } from '@/lib/utils';
 import type { DayShift, Location, MonthSummary } from '@/types/api';
 import { thisMonth, useExcel, useMonthReport } from './data';
@@ -32,8 +32,8 @@ function dayResult(x: Day) {
 // and a bar (green = came, amber = did not come). Else only "10 checked out".
 function ShiftLine({ s }: { s: DayShift }) {
   const came = s.completed + s.checked_in;
-  const name = s.label?.trim() || (s.shift_start ? shiftTimes(s) : 'No shift');
-  const times = s.label?.trim() && s.shift_start ? shiftTimes(s) : '';
+  const name = s.shift_start || s.label?.trim() ? shiftName(s) : 'No shift';
+  const times = s.shift_start ? shiftTimes(s) : '';
   const expected = s.expected ?? 0;
   return (
     <span className="flex items-center gap-3">

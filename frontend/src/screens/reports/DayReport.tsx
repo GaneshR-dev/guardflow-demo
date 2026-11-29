@@ -63,7 +63,7 @@ function groupHeading(g: ReportGroup, usualShift: boolean) {
     };
   if (g.kind === 'none') return { title: 'No shift', icon: 'none' as const, sub: 'Records with no shift' };
   const s = g.shift!;
-  return { title: shiftName(s), icon: shiftIcon(s.shift_start), sub: s.label?.trim() ? shiftTimes(s) : undefined };
+  return { title: shiftName(s), icon: shiftIcon(s.shift_start), sub: shiftTimes(s) };
 }
 
 // One day at one site. The status filter and the search work on the phone, with no new request.

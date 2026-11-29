@@ -133,7 +133,7 @@ function EditTimesForm({
           {shift
             ? `Shift ${fmtShift(shift.startHHMM)} – ${endText}.${buffer ? ` Check-out by ${limitText}.` : ''} Times are in IST.`
             : shifts.length
-              ? `Shift ${shiftLabel(site)}. Times are in IST.`
+              ? `${shiftLabel(site)}. Times are in IST.`
               : 'No shift set for this site. Times are in IST.'}{' '}
           Your reason goes to the activity log.
         </SheetDescription>

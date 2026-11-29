@@ -71,11 +71,11 @@ describe('GuardSheet usual shift', () => {
         .map((r) => r.closest('label')!.textContent),
     ).toEqual([
       'Morning shift6:00 am – 2:00 pm',
-      '2:00 pm – 10:00 pm',
+      'Afternoon shift2:00 pm – 10:00 pm',
       'Night shift10:00 pm – 6:00 am',
       'No fixed shift',
     ]);
-    expect(within(group).getByRole('radio', { name: /^2:00 pm/ })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: /^Afternoon shift/ })).toBeChecked();
     expect(screen.getByText('The guard can still check in to any shift.')).toBeInTheDocument();
     await userEvent.click(within(group).getByRole('radio', { name: /Night shift/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
