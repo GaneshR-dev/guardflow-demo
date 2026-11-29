@@ -19,7 +19,7 @@ import { errorText, useRefreshSites, useSites } from './data';
 import { ShiftSheet } from './ShiftSheet';
 import { SiteSheet } from './SiteSheet';
 
-// One site: its shifts, a link to its guards, and "Mark attendance here". Admins edit the name,
+// One site: its shifts, a link to its guards, and "Mark attendance". Admins edit the name,
 // the area and the shifts, and disable or enable the site. The site comes from the sites list,
 // so the screen does not load it again.
 export function SiteScreen() {
@@ -152,7 +152,7 @@ export function SiteScreen() {
         <p className="mt-4 text-sm text-muted-foreground">Enable this site to mark attendance here again.</p>
       ) : (
         <Button asChild className="mt-4 h-12 w-full">
-          <Link to={`/attendance?location=${encodeURIComponent(site.id)}`}>Mark attendance here</Link>
+          <Link to={`/attendance?location=${encodeURIComponent(site.id)}`}>Mark attendance</Link>
         </Button>
       )}
 

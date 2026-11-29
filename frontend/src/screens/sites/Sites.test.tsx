@@ -202,7 +202,7 @@ describe('Add a site', () => {
 });
 
 describe('Site screen', () => {
-  test('shows the shifts, the guards link and "Mark attendance here"', async () => {
+  test('shows the shifts, the guards link and "Mark attendance"', async () => {
     show('/locations/loc-hsr');
     expect(await screen.findByRole('heading', { name: 'HSR Layout' })).toBeInTheDocument();
     expect(screen.getByText('Bengaluru · HSR Sector 2')).toBeInTheDocument();
@@ -211,7 +211,7 @@ describe('Site screen', () => {
     expect(shifts).toHaveTextContent('Night · 10:00 pm – 6:00 am IST · Ends the next day');
     expect(screen.getByRole('link', { name: /Guards/ })).toHaveAttribute('href', '/employees?site=loc-hsr');
     expect(screen.getByRole('link', { name: /Guards/ })).toHaveTextContent('2 disabled guards');
-    expect(screen.getByRole('link', { name: 'Mark attendance here' })).toHaveAttribute(
+    expect(screen.getByRole('link', { name: 'Mark attendance' })).toHaveAttribute(
       'href',
       '/attendance?location=loc-hsr',
     );
@@ -419,11 +419,11 @@ describe('Site screen', () => {
     expect(calls('DELETE /api/settings/locations/loc-hsr')).toHaveLength(2);
   });
 
-  test('a disabled site: one tap enables it; no "Mark attendance here"', async () => {
+  test('a disabled site: one tap enables it; no "Mark attendance"', async () => {
     reply('POST /api/settings/locations/loc-old/enable', { status: 200, body: { status: 'active' } });
     show('/locations/loc-old');
     await screen.findByText('Enable this site to mark attendance here again.');
-    expect(screen.queryByRole('link', { name: 'Mark attendance here' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: 'Mark attendance' })).not.toBeInTheDocument();
     await userEvent.click(screen.getByRole('button', { name: 'Enable site' }));
     await waitFor(() => expect(calls('POST /api/settings/locations/loc-old/enable')).toHaveLength(1));
   });

@@ -91,7 +91,7 @@ def test_sites_list_targets_and_sticky_search(tmp_path):
 def test_site_screen_layout(tmp_path):
     with playwright.sync_playwright() as p:
         browser, page = open_page(p, "/locations/loc-3")
-        page.get_by_role("link", name="Mark attendance here").wait_for()
+        page.get_by_role("link", name="Mark attendance").wait_for()
         targets_ok(page)
         assert "Ends the next day" in page.get_by_role("region", name="Shifts").inner_text()
         page.screenshot(path=str(tmp_path / "site.png"))
