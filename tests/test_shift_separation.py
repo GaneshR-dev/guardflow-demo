@@ -89,7 +89,8 @@ def test_pick_shift_early_limit_and_outside_all_windows():
 
 def test_shift_name_for_excel():
     assert shift_name("Night", "20:00", "08:00") == "Night"
-    assert shift_name(None, "20:00", "08:00") == "8:00 pm – 8:00 am"
+    # No label: the suggested name from the start time (issue #52), not the times.
+    assert shift_name(None, "20:00", "08:00") == "Night shift"
     assert shift_name(None, None, None) == ""
 
 
@@ -380,7 +381,7 @@ def test_reports_split_the_day_by_shift(site, usual_shift_on, monkeypatch):
     assert sorted((r[9] or "") for r in sheet.iter_rows(min_row=2, values_only=True)) == ["", "Day", "Night"]
 
 
-def test_excel_shift_column_uses_the_times_without_a_label():
+def test_excel_shift_column_uses_the_suggested_name_without_a_label():
     from zoneinfo import ZoneInfo
 
     from demo_reports import attendance_workbook
@@ -397,7 +398,7 @@ def test_excel_shift_column_uses_the_times_without_a_label():
         "source": "fixture",
     }
     sheet = load_workbook(BytesIO(attendance_workbook([row], ZoneInfo("Asia/Kolkata"), "2026-03"))).active
-    assert sheet["J1"].value == "Shift" and sheet["J2"].value == "8:00 pm – 8:00 am"
+    assert sheet["J1"].value == "Shift" and sheet["J2"].value == "Night shift"
 
 
 # ---- Stable shift IDs ----
@@ -421,7 +422,13 @@ def test_shift_save_keeps_ids_and_retires_linked_shifts(site, monkeypatch):
     )
     assert saved.status_code == 200, saved.text
     shifts = saved.json()["shifts"]
-    assert shifts[0] == {"id": site["day"]["id"], "label": "Morning", "shift_start": "07:00", "shift_end": "15:00"}
+    assert shifts[0] == {
+        "id": site["day"]["id"],
+        "label": "Morning",
+        "shift_start": "07:00",
+        "shift_end": "15:00",
+        "name": "Morning",
+    }
     assert shifts[1]["id"] not in (site["day"]["id"], site["night"]["id"]) and shifts[1]["label"] == "Evening"
     listed = next(loc for loc in client.get("/api/locations", headers=headers).json() if loc["id"] == site["id"])
     assert listed["shifts"] == shifts

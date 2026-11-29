@@ -49,15 +49,18 @@ from demo_security import (
 from demo_seed import retire_legacy_demo_account, seed_access, seed_demo
 from demo_shifts import (
     BUFFER_CHOICES,
+    MAX_SHIFT_LABEL,
     arrival,
     as_local,
     billed_check_out,
+    clean_label,
     clock,
     instance_of,
     instance_start,
     nearest_shift,
     pick_shift,
     shift_name,
+    with_names,
 )
 
 setup_logging()
@@ -214,11 +217,20 @@ def _unique_windows(shifts: list[ShiftBody]) -> list[ShiftBody]:
 
 
 class ShiftBody(BaseModel):
-    # One branch shift window. Both times are required; an optional label ("Morning")
+    # One branch shift window. Both times are required; an optional label ("Morning shift")
     # is display-only. Overnight windows (end before start) are allowed and display-only.
-    label: str | None = Field(default=None, min_length=1, max_length=40)
+    # The label is trimmed; an empty label is no label (the app shows the suggested name).
+    label: str | None = Field(default=None, max_length=200)
     shift_start: str = Field(pattern=SHIFT_PATTERN)
     shift_end: str = Field(pattern=SHIFT_PATTERN)
+
+    @field_validator("label")
+    @classmethod
+    def _clean_label(cls, value):
+        value = clean_label(value)
+        if value is not None and len(value) > MAX_SHIFT_LABEL:
+            raise ValueError(f"Use {MAX_SHIFT_LABEL} characters or fewer for the shift name")
+        return value
 
     @model_validator(mode="after")
     def _nonzero_window(self):
@@ -514,21 +526,30 @@ def attach_shifts(c, rows: list[dict]) -> list[dict]:
         shifts.setdefault(s["location_id"], []).append(
             {"id": s["id"], "label": s["label"], "shift_start": s["shift_start"], "shift_end": s["shift_end"]}
         )
-    return [{**r, "shifts": shifts.get(r["id"], [])} for r in rows]
+    return [{**r, "shifts": with_names(shifts.get(r["id"], []))} for r in rows]
 
 
 def active_shifts(c, location_id: str) -> list[dict]:
-    """The active shifts of one site, in position order: id, label, shift_start, shift_end."""
-    return [
-        dict(r)
-        for r in c.execute(
-            text(
-                "SELECT id,label,shift_start,shift_end FROM demo_location_shifts "
-                "WHERE location_id=:id AND active=1 ORDER BY position"
-            ),
-            {"id": location_id},
-        ).mappings()
-    ]
+    """The active shifts of one site, in position order: id, label, shift_start, shift_end, name."""
+    return with_names(
+        [
+            dict(r)
+            for r in c.execute(
+                text(
+                    "SELECT id,label,shift_start,shift_end FROM demo_location_shifts "
+                    "WHERE location_id=:id AND active=1 ORDER BY position"
+                ),
+                {"id": location_id},
+            ).mappings()
+        ]
+    )
+
+
+def fill_record_shift_label(row: dict) -> dict:
+    """A record's shift copy with no label (an old record) gets the suggested name of its start time."""
+    if row.get("shift_id"):
+        row["shift_label"] = shift_name(row.get("shift_label"), row.get("shift_start"))
+    return row
 
 
 SHIFT_NOT_AT_SITE = "This shift is not at this site."
@@ -1242,7 +1263,7 @@ def attendance(
     sql += " ORDER BY e.name,a.check_in,a.id"
     with engine.connect() as c:
         require_location_access(c, user, location_id)
-        rows = [dict(r) for r in c.execute(text(sql), params).mappings()]
+        rows = [fill_record_shift_label(dict(r)) for r in c.execute(text(sql), params).mappings()]
         # Employees working an ad-hoc shift here whose home site is elsewhere (or unset)
         # would otherwise be invisible on this location's list.
         adhoc_sql = (
@@ -1265,7 +1286,10 @@ def attendance(
             adhoc_sql += " AND a.status=:status"
             adhoc_params["status"] = status
         adhoc_sql += " ORDER BY e.name,a.check_in,a.id"
-        rows += [dict(r) | {"adhoc": True} for r in c.execute(text(adhoc_sql), adhoc_params).mappings()]
+        rows += [
+            fill_record_shift_label(dict(r)) | {"adhoc": True}
+            for r in c.execute(text(adhoc_sql), adhoc_params).mappings()
+        ]
         summary = attendance_summary(c, location_id, parsed_day)
         stale_open = []
         if parsed_day == local_today():
@@ -1404,7 +1428,7 @@ def check_in(body: CheckBody, user=Depends(current_user)):
                 "arrival": state,
                 "billed_check_in": stamp if state != "on_time" else utc_iso(billed_in),
             }
-            # A copy of the name and times: an admin edit of the shift later does not change this record.
+            # A copy of the display name and times: an admin edit of the shift later does not change this record.
             c.execute(
                 text(
                     "INSERT INTO demo_attendance_shifts "
@@ -1414,7 +1438,7 @@ def check_in(body: CheckBody, user=Depends(current_user)):
                 {
                     "id": record_id,
                     "shift": shift["id"],
-                    "label": shift["label"],
+                    "label": shift["name"],
                     "start": shift["shift_start"],
                     "end": shift["shift_end"],
                     "arrival": billing["arrival"],
@@ -1872,7 +1896,7 @@ def monthly_report(
             sql += " AND a.location_id=:location"
             params["location"] = location_id
         sql += " ORDER BY a.day DESC,l.name,e.name LIMIT 500"
-        rows = [dict(r) for r in c.execute(text(sql), params).mappings()]
+        rows = [fill_record_shift_label(dict(r)) for r in c.execute(text(sql), params).mappings()]
         # Only the Day report (day=today) lists unrecorded employees. A whole-month list
         # stays a list of stored attendance history.
         if day and includes_today(month, day):
@@ -2032,7 +2056,7 @@ def day_shift_entries(groups: dict, site_shifts: list[dict], expected: dict | No
         entries.append(
             {
                 "shift_id": shift_id,
-                "label": first.get("shift_label") if shift_id else None,
+                "label": shift_name(first.get("shift_label"), first.get("shift_start")) if shift_id else None,
                 "shift_start": first.get("shift_start") if shift_id else None,
                 "shift_end": first.get("shift_end") if shift_id else None,
                 "records": len(records),
@@ -2058,7 +2082,7 @@ def export_rows(month, day, location_id, user):
     params = {"month": month + "-%", **scope_params(user)}
     sql = (
         "SELECT a.day,e.id employee_id,e.name,l.name location,a.status,a.check_in,a.check_out,a.source,"
-        "sh.shift_label,sh.shift_start,sh.shift_end,sh.billed_check_in,sh.billed_check_out,sh.arrival "
+        "sh.shift_id,sh.shift_label,sh.shift_start,sh.shift_end,sh.billed_check_in,sh.billed_check_out,sh.arrival "
         "FROM demo_attendance a "
         "JOIN demo_employees e ON e.id=a.employee_id JOIN demo_locations l ON l.id=a.location_id"
         + SHIFT_JOIN
@@ -2079,7 +2103,10 @@ def export_rows(month, day, location_id, user):
         rows = []
         for r in c.execute(text(sql), params).mappings():
             row = dict(r)
-            row["shift"] = shift_name(row.pop("shift_label"), row.pop("shift_start"), row.pop("shift_end"))
+            # The stored name of the shift; an old record with no name gets the suggested name.
+            label, start, has_shift = row.pop("shift_label"), row.pop("shift_start"), row.pop("shift_id")
+            row.pop("shift_end")
+            row["shift"] = shift_name(label, start) if has_shift else ""
             rows.append(row)
         if includes_today(month, day):
             rows += [
@@ -2390,7 +2417,8 @@ def create_location(body: LocationBody, user=Depends(current_user)):
                 {"user": body.supervisor_id, "location": body.id},
             )
         audit(c, user, "settings.location.create", body.model_dump())
-    return body.model_dump()
+        created_shifts = active_shifts(c, body.id)
+    return {**body.model_dump(), "shifts": created_shifts}
 
 
 @app.patch("/api/settings/locations/{location_id}")
