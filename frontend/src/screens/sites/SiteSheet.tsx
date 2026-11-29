@@ -46,7 +46,7 @@ function SiteForm({ site, onClose, onSaved }: Props) {
 
   const changed = values.name.trim() !== start.name || values.area.trim() !== start.area;
   const problem = site ? null : shiftRowsProblem(rows);
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
       site

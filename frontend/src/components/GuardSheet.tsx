@@ -53,7 +53,7 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
   const moved = editing && values.site !== start.site;
   const choices = sites.filter((l) => l.active || l.id === start.site);
 
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
       api<AddGuardAnswer>(guard ? `/api/employees/${encodeURIComponent(guard.id)}` : '/api/employees', {
