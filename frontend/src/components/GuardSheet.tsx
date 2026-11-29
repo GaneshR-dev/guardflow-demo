@@ -69,6 +69,9 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
     .filter((x): x is Shift & { id: string; name: string } => !!x.id)
     .sort((a, b) => a.shift_start.localeCompare(b.shift_start));
   const askShift = !!rules.data?.usual_shift_enabled && shiftChoices.length > 0;
+  // Rule off (loaded) and the site has shifts: tell the admin where to turn it on (#54). Plain
+  // text, not a link, so the typed values stay. A failed load shows no hint.
+  const shiftHint = rules.data?.usual_shift_enabled === false && shiftChoices.length > 0;
 
   const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
@@ -158,6 +161,11 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
               </small>
             )}
           </div>
+        )}
+        {shiftHint && (
+          <p className="text-[13px] text-muted-foreground">
+            {'To choose a usual shift, turn on "Usual shift for guards" in Settings › Attendance rules.'}
+          </p>
         )}
         {askShift && (
           <div role="group" aria-labelledby="ag-shift-label" className="flex flex-col gap-1.5">
