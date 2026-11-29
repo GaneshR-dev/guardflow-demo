@@ -21,6 +21,25 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Role agents for Claude Code · Claude Code · feat/ai-agents
+- Request: Add design, FE, BE, security and PM agents for all collaborators. Tell how to use them.
+- Changed: `.claude/agents/` (`fe-builder`, `be-builder`, `design-reviewer`, `security-reviewer`, `pm`), `AGENTS.md` §10, `README.md` ("Agents for Claude Code"). The reviewers cannot use Artifact or the write tools of the claude.ai Figma and Claude Docs connectors. `security-reviewer` has no Figma tools. `design-reviewer` names the Figma file key and the frame IDs of the Reports screens (read with the Figma MCP on 2026-11-29).
+- Tests: `pytest -q tests/` → 167 passed, 25 skipped. `ruff check` and `ruff format --check` pass. No code change. In a new session: all five agents load; the tool limits work; the builders tell the correct rules in a dry run; `security-reviewer` (guard edit endpoint), `design-reviewer` (Reports) and `pm` (this branch) gave correct reports and edited no files.
+- Open items: Wildcards in `disallowedTools` do not work, so the limits block only the `mcp__claude_ai_*` names. Figma was not read in the test, because headless mode refused the Figma permission. The test reviews found problems in Reports (glossary words, an unhandled sites error) and a test gap in `test_employee_edit.py`. These are not fixed.
+
+## 2026-11-29 · Stop a second save after a fast reply · Claude Code · fix/single-submit-lock
+- Request: Make the frontend CI pass. The Sites test "?add=1 opens the sheet…" failed at random on main and on PR #49.
+- Cause: `useSingleSubmit()` unlocked when the save ended. The route change after "Add site" renders in a transition, so on a slow computer the button stayed on the screen. The second tap of a double tap then sent a second POST. A real double tap with a fast network can do the same.
+- Changed: `lib/useSingleSubmit.ts` (new option `closesOnSuccess`: the lock stays on after success, and goes off after a failure). The six sheets that close after a save use it: `SiteSheet`, `ShiftSheet`, `GuardSheet`, `EditTimesSheet`, `Access` (add a supervisor), `AccessUser` (new password). Profile and the site access save stay as they are.
+- Tests: `lib/useSingleSubmit.test.ts` (new, 4 tests). `npm test` → 227 passed. lint, format, typecheck and build pass. `pytest -q tests/` and Ruff pass.
+- Open items: The CI timing could not be made again on this computer (the Sites test passed 8 times of 8). The fix is checked by the unit tests and by CI. Not checked in the browser.
+
+## 2026-11-18 · Build the React app in a Dockerfile · Instinct · feat/docker-react-build
+- Request: Make the live deploy build and serve the React app at /next.
+- Changed: Dockerfile, .dockerignore. A Node 22 stage builds frontend/dist. The Python stage copies it and starts the API.
+- Tests: A build command on the Python builder failed ("npm: command not found"). npm ci and npm run build pass on Node 22 locally. Docker build not tested yet. The first Docker build is the live deploy after merge. One Sites test fails at random on main too.
+- Open items: Check /next after the deploy.
+
 ## 2026-11-18 · React Sites screens · Claude Code · feat/react-sites
 - Request: Move the Sites screens to React. Add "Edit site" (name and area). The site shows a guard count with a link to Guards. Keep the supervisor choice as it is today.
 - Changed: `backend/demo_app.py` (new `PATCH /api/settings/locations/{id}`; the site ID is optional on create; the disable messages say "guard" and "site"), `screens/Sites.tsx`, `screens/sites/` (`SiteScreen`, `SiteSheet`, `ShiftSheet`, `ShiftFields`, `SiteRow`, `data.ts`), `lib/shift.ts` (`shiftRowsProblem`), `routes.tsx`, Home and Attendance ("Add a site" → `/locations?add=1`), `screens/settings/data.ts`.

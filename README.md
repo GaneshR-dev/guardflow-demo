@@ -89,6 +89,43 @@ Collaborators work in this repository through AI tools. Each AI tool must obey t
 - `docs/GLOSSARY.md`: the words for app text and what each word means.
 - `docs/WORKLOG.md`: one entry for each task, newest first.
 
+### Agents for Claude Code
+
+`.claude/agents/` has five role agents. `AGENTS.md` §10 tells their jobs.
+
+| Agent | Use it to |
+|---|---|
+| `fe-builder` | Build or move a React screen. |
+| `be-builder` | Add or change an endpoint and its tests. |
+| `design-reviewer` | Check a screen against Figma and the UX rules. It does not edit. |
+| `security-reviewer` | Check the branch before a pull request. It does not edit. |
+| `pm` | Write the work log entry and the pull request text. |
+
+Set up one time:
+1. Pull the repository. Claude Code finds the agents automatically.
+2. Get "Can view" access to the Figma file. The link is in `docs/UI-GUIDE.md`.
+3. Connect Figma in Claude Code with your own account.
+4. Type `/agents` in `claude` to see the list. In the desktop app, ask "Which agents do you have?".
+
+Ask for an agent by name, or type `@` and select it. For example:
+- "Use fe-builder to move the Attendance screen to React."
+- "Use be-builder to add a 409 for a duplicate check-in."
+- "Use design-reviewer and security-reviewer on this branch."
+- "Use pm to write the work log entry and the PR text."
+
+Usual flow for one screen:
+1. `fe-builder` does the work. `be-builder` also works if the API changes.
+2. `design-reviewer` and `security-reviewer` check the work. They can run at the same time.
+3. The builder fixes the problems in the reports.
+4. `pm` writes the work log entry and the pull request text.
+5. You check the result and open the pull request.
+
+Good to know:
+- Each agent starts with an empty context. Give it the full task in one message.
+- The agents do not talk to each other. The main session gives them tasks and collects their reports.
+- The reviewers cannot change files. A builder fixes their findings.
+- To change an agent, edit its file in `.claude/agents/`. Commit the change so that all collaborators get it.
+
 ## Security notes
 
 - HTML escaping on all dynamic values rendered by the frontend; parameterized SQL throughout the backend.

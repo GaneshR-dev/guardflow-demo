@@ -180,7 +180,7 @@ function PasswordSheet({ open, user, onClose }: { open: boolean; user: User; onC
 
 function PasswordForm({ user, onClose }: { user: User; onClose: () => void }) {
   const [password, setPassword] = useState('');
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
       api(`/api/settings/access/${encodeURIComponent(user.id)}/password`, {
