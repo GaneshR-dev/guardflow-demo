@@ -21,6 +21,14 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Usual shift hint in the guard sheet (#54) · Claude Code (pm, fe-builder, design-reviewer) · feat/add-guard-shift-hint
+- Request: "Add guard" has no shift choice. The PM decides if it is needed (issue #54).
+- Decision (pm agent, owner agreed): Option C. With "Usual shift for guards" on, the field shows as before. With it off and a site with shifts, one plain line tells where to turn it on. No field and no line for a site with no shifts or when the rules do not load. No backend change.
+- Changed: `frontend/src/components/GuardSheet.tsx` (the hint line), `GuardSheet.test.tsx` (6 cases), `docs/UI-GUIDE.md` (Guard sheet).
+- Tests: vitest 296 passed (25 files). Lint, format, typecheck and build pass. No backend change, so pytest did not change (231 passed, 25 skipped on the base branch). Browser at 390 px with the real API: with the setting off, "Add guard" with HSR Layout shows the hint and no shift choice. The setting was turned on again after the test.
+- Design review: 0 must fix, 0 should fix, 2 notes. The setting name now has quotes. The line wraps to 2 lines at 390 px (kept).
+- Open items: look at this decision again in #57 after 2 weeks of the trial. Merge after #62.
+
 ## 2026-11-29 · Clear shift names (#52) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-names
 - Request: Give each shift a clear name from its start time. Let the admin change the name. Show the name with the times everywhere (issue #52).
 - Name rule: start 04:00–10:59 "Morning shift", 11:00–15:59 "Afternoon shift", 16:00–19:59 "Evening shift", 20:00–03:59 "Night shift".
