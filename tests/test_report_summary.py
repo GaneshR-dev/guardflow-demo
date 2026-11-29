@@ -84,7 +84,7 @@ def test_includes_today_for_today_and_the_current_month_only():
 
 def test_summary_for_a_month_without_data():
     body = client.get("/api/reports/summary?month=2020-01", headers=auth()).json()
-    assert body["totals"] == {"records": 0, "completed": 0, "checked_in": 0, "not_in": 0, "avg_hours": None}
+    assert body["totals"] == {"records": 0, "completed": 0, "checked_in": 0, "not_in": 0, "late": 0, "avg_hours": None}
     assert body["days"] == []
     assert body["locations"] and all(loc["records"] == 0 for loc in body["locations"])
 

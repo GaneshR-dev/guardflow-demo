@@ -7,10 +7,15 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
+ARRIVAL_TEXT = {"on_time": "On time", "late": "Late"}
+
 HEADERS = [
     "Date",
     "Entry time",
     "Exit time",
+    "Billed in",
+    "Billed out",
+    "Arrival",
     "Employee ID",
     "Employee name",
     "Location",
@@ -49,6 +54,8 @@ def attendance_workbook(rows, tz, month, day="", location="All permitted locatio
             notes.append("Date unverified; original text retained")
         entry = excel_timestamp(row.get("check_in"), tz, "Entry", notes)
         exit_time = excel_timestamp(row.get("check_out"), tz, "Exit", notes)
+        billed_in = excel_timestamp(row.get("billed_check_in"), tz, "Billed in", notes)
+        billed_out = excel_timestamp(row.get("billed_check_out"), tz, "Billed out", notes)
         for label, stamp in [("Entry", entry), ("Exit", exit_time)]:
             if isinstance(stamp, datetime) and isinstance(attendance_date, date) and stamp.date() != attendance_date:
                 notes.append(f"{label} date: {stamp.date().isoformat()}")
@@ -56,6 +63,9 @@ def attendance_workbook(rows, tz, month, day="", location="All permitted locatio
             attendance_date,
             entry,
             exit_time,
+            billed_in,
+            billed_out,
+            ARRIVAL_TEXT.get(row.get("arrival") or "") or None,
             row["employee_id"],
             row["name"],
             row["location"],
@@ -75,13 +85,15 @@ def attendance_workbook(rows, tz, month, day="", location="All permitted locatio
         ws.cell(ws.max_row, 1).number_format = "dd mmm yyyy"
         ws.cell(ws.max_row, 2).number_format = "hh:mm"
         ws.cell(ws.max_row, 3).number_format = "hh:mm"
+        ws.cell(ws.max_row, 4).number_format = "hh:mm"
+        ws.cell(ws.max_row, 5).number_format = "hh:mm"
         ws.row_dimensions[ws.max_row].height = max(34, 15 * (1 + len("; ".join(notes)) // 44))
     for cell in ws[1]:
         cell.fill = PatternFill("solid", fgColor="17324D")
         cell.font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
         cell.alignment = Alignment(vertical="center", wrap_text=True)
     ws.row_dimensions[1].height = 28
-    for i, width in enumerate([17, 14, 14, 19, 27, 32, 22, 17, 27, 48], 1):
+    for i, width in enumerate([17, 14, 14, 14, 14, 12, 19, 27, 32, 22, 17, 27, 48], 1):
         ws.column_dimensions[get_column_letter(i)].width = width
     ws.freeze_panes = "D2"
     ws.auto_filter.ref = ws.dimensions
@@ -112,6 +124,12 @@ def attendance_workbook(rows, tz, month, day="", location="All permitted locatio
             "If a saved value lacks timezone or cannot be parsed, the original text is retained with a note, not converted or invented.",
         ],
         ["Source", "Preserved per row. Fictional sample history is not real attendance."],
+        [
+            "Billed in / Billed out",
+            "The times billed to the client. An on-time check-in is billed at the shift start. "
+            "A check-out is billed up to the shift end. Blank: not known (old record or no shift).",
+        ],
+        ["Arrival", "On time or Late, from the check-in buffer at the moment of check-in."],
         ["Scope", "Only records permitted for the signed-in account and selected filters."],
         ["Rows", len(rows)],
     ]:

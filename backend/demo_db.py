@@ -341,6 +341,26 @@ def _migrate_schema(c) -> None:
         )
     )
     _ensure_shift_links(c)
+    _ensure_buffer_time(c)
+
+
+def _ensure_buffer_time(c) -> None:
+    """Buffer time (issue #46). Additive and safe to repeat, on SQLite and PostgreSQL.
+
+    The company has a check-in and a check-out buffer in minutes. The shift side table keeps
+    the arrival ('on_time', 'late' or NULL) and the billed times of each record, worked out
+    with the setting at that moment, so a later setting change does not change history.
+    Old records keep NULL.
+    """
+    companies = _columns(c, "demo_companies")
+    if "checkin_buffer_minutes" not in companies:
+        c.execute(text("ALTER TABLE demo_companies ADD COLUMN checkin_buffer_minutes INTEGER NOT NULL DEFAULT 60"))
+    if "checkout_buffer_minutes" not in companies:
+        c.execute(text("ALTER TABLE demo_companies ADD COLUMN checkout_buffer_minutes INTEGER NOT NULL DEFAULT 0"))
+    shifts = _columns(c, "demo_attendance_shifts")
+    for column in ("arrival", "billed_check_in", "billed_check_out"):
+        if column not in shifts:
+            c.execute(text(f"ALTER TABLE demo_attendance_shifts ADD COLUMN {column} TEXT"))
 
 
 def _ensure_shift_links(c) -> None:
