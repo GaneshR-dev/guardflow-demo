@@ -1,12 +1,13 @@
 import { ChevronRight } from 'lucide-react';
 import { Link } from 'react-router';
-import { empCountLabel, locCity, shiftLabel, shortLoc } from '@/lib/format';
+import { empCountLabel, locCity, shiftLines, shortLoc } from '@/lib/format';
 import { cn } from '@/lib/utils';
 import type { Location } from '@/types/api';
 
 // One site card. A tap opens the site (both roles).
 export function SiteRow({ site }: { site: Location }) {
   const off = !site.active;
+  const lines = shiftLines(site);
   const place = [locCity(site.name), site.area].filter(Boolean).join(' · ');
   return (
     <li>
@@ -28,8 +29,14 @@ export function SiteRow({ site }: { site: Location }) {
           </strong>
           {place && <small className="text-[13px] text-muted-foreground">{place}</small>}
           <small className="text-[13px] text-muted-foreground">
-            {empCountLabel(site)} · {shiftLabel(site)}
+            {empCountLabel(site)}
+            {lines.length ? '' : ' · No shift set'}
           </small>
+          {lines.map((line, i) => (
+            <small key={i} className="text-[13px] text-muted-foreground">
+              {line}
+            </small>
+          ))}
         </span>
         <ChevronRight className="size-[18px] shrink-0 text-muted-foreground" aria-hidden="true" />
       </Link>

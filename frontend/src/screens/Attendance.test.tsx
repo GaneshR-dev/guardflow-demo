@@ -699,6 +699,34 @@ describe('Attendance by shift', () => {
     expect(screen.getByText('Night shift · 8:32 pm')).toBeInTheDocument();
   });
 
+  test('shift names (#52): the server name, else the suggested name with " 2"; the times under it', async () => {
+    const morning = { id: 's-m1', label: null, shift_start: '06:00', shift_end: '14:00' };
+    const morning2 = { id: 's-m2', label: null, shift_start: '08:00', shift_end: '16:00' };
+    const night = { id: 's-n', label: null, name: 'Night shift', shift_start: '20:00', shift_end: '08:00' };
+    reply('GET /api/attendance', {
+      status: 200,
+      body: {
+        ...BY_SHIFT,
+        shifts: [morning, morning2, night],
+        rows: [
+          inShift('EMP1', 'Ananya Rao', 'checked_in', { ...night, label: 'Night shift' }, '2026-11-29T14:28:00Z'),
+          inShift('EMP5', 'Kiran S', 'completed', { ...morning2, label: '' }, '2026-11-29T02:30:00Z', {
+            shift_label: null,
+          }),
+        ],
+      },
+    });
+    show();
+    await screen.findByText('Ananya Rao');
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Night shift',
+      'Morning shift',
+      'Morning shift 2',
+    ]);
+    expect(header(/^Morning shift 2/)).toHaveTextContent('8:00 am – 4:00 pm · finished');
+    expect(header(/^Night shift/)).toHaveTextContent('8:00 pm – 8:00 am');
+  });
+
   test('a site with no shifts keeps one list; only an admin gets "Add shifts"', async () => {
     reply('GET /api/attendance', { status: 200, body: { ...ANSWER, shifts: [], usual_shift_enabled: true } });
     const { unmount } = show();

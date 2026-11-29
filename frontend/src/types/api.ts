@@ -18,7 +18,11 @@ export interface LoginResponse {
 export interface Shift {
   // The stable shift ID. Send it back on a shift save, so links to the shift stay.
   id?: string;
+  // The name that the admin gave. Null when the shift has no name (then the app shows `name`).
   label?: string | null;
+  // The display name from the server (issue #52): the label or the suggested name, with " 2" for a
+  // second shift with the same name. Missing on an older server (then use displayNames()).
+  name?: string;
   shift_start: string;
   shift_end: string;
 }
@@ -27,6 +31,8 @@ export interface Shift {
 export interface SiteShift {
   id: string;
   label: string | null;
+  // The display name (issue #52). Missing on an older server.
+  name?: string;
   shift_start: string;
   shift_end: string;
 }

@@ -41,9 +41,8 @@ function heading(s: ShiftSection, usualShift: boolean) {
     };
   if (s.kind === 'none') return { title: 'No shift', icon: 'none' as const, sub: 'Records with no shift' };
   const shift = s.shift!;
-  const named = !!shift.label?.trim();
   const ended = s.phase === 'ended';
-  const sub = named ? shiftTimes(shift) + (ended ? ' · finished' : '') : ended ? 'Finished' : undefined;
+  const sub = shiftTimes(shift) + (ended ? ' · finished' : '');
   const badge =
     s.phase === 'now'
       ? { text: 'Now', tone: 'now' as const }

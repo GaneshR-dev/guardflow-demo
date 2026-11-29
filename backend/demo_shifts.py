@@ -106,13 +106,57 @@ def billed_check_out(end: datetime, at: datetime) -> datetime:
     return min(at, end)
 
 
-def shift_name(label: str | None, shift_start: str | None, shift_end: str | None) -> str:
-    """The label, or the times ("8:00 pm – 8:00 am") when there is no label, or empty."""
-    if label:
-        return label
-    if shift_start and shift_end:
-        return f"{fmt_hhmm(shift_start)} – {fmt_hhmm(shift_end)}"
-    return ""
+# Default shift names (issue #52), from the local start time. The frontend uses the same rule.
+MAX_SHIFT_LABEL = 20
+
+
+def suggest_shift_name(shift_start: str | None) -> str:
+    """The suggested name of a shift from its start time ("HH:MM", local). Empty when not known."""
+    if not shift_start:
+        return ""
+    try:
+        hour = clock(shift_start).hour
+    except ValueError:
+        return ""
+    if 4 <= hour < 11:
+        return "Morning shift"
+    if 11 <= hour < 16:
+        return "Afternoon shift"
+    if 16 <= hour < 20:
+        return "Evening shift"
+    return "Night shift"
+
+
+def clean_label(label: str | None) -> str | None:
+    """A label trimmed, or None when it is empty."""
+    if label is None:
+        return None
+    label = label.strip()
+    return label or None
+
+
+def shift_name(label: str | None, shift_start: str | None, shift_end: str | None = None) -> str:
+    """The display name of one shift: its label (trimmed), else the suggested name, else empty."""
+    return clean_label(label) or suggest_shift_name(shift_start)
+
+
+def display_names(shifts: list[dict]) -> list[str]:
+    """The display names of one site's active shifts, given in position order.
+
+    When two shifts get the same name, the later ones get " 2", " 3", ... ("Morning shift 2").
+    """
+    seen: dict[str, int] = {}
+    names = []
+    for shift in shifts:
+        base = shift_name(shift.get("label"), shift.get("shift_start"))
+        seen[base] = seen.get(base, 0) + 1
+        names.append(base if seen[base] == 1 else f"{base} {seen[base]}")
+    return names
+
+
+def with_names(shifts: list[dict]) -> list[dict]:
+    """One site's active shifts (position order), each with its display `name` added."""
+    return [{**shift, "name": name} for shift, name in zip(shifts, display_names(shifts), strict=True)]
 
 
 def fmt_hhmm(hhmm: str) -> str:
@@ -130,12 +174,15 @@ def as_local(stamp: str, tz) -> datetime:
 
 __all__ = [
     "BUFFER_CHOICES",
+    "MAX_SHIFT_LABEL",
     "DEFAULT_CHECKIN_BUFFER_MINUTES",
     "DEFAULT_CHECKOUT_BUFFER_MINUTES",
     "arrival",
     "as_local",
     "billed_check_out",
+    "clean_label",
     "clock",
+    "display_names",
     "fmt_hhmm",
     "instance_of",
     "instance_start",
@@ -143,4 +190,6 @@ __all__ = [
     "pick_shift",
     "shift_instances",
     "shift_name",
+    "suggest_shift_name",
+    "with_names",
 ]

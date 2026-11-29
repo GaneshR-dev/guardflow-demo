@@ -32,8 +32,8 @@ def location_row(headers, location_id):
 
 
 def windows(row):
-    """The shift windows of a location row without their IDs (each shift has a stable ID)."""
-    return [{k: v for k, v in s.items() if k != "id"} for s in row["shifts"]]
+    """The shift windows of a location row without their IDs and display names (see test_shift_names.py)."""
+    return [{k: v for k, v in s.items() if k not in ("id", "name")} for s in row["shifts"]]
 
 
 def test_create_with_multiple_shifts_lists_them_in_order():
