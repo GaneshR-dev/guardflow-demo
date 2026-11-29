@@ -108,7 +108,7 @@ Use these components for each state. The full rules are in `AGENTS.md` ("Errors,
 |---|---|---|
 | Loading | `skeletonRows(n)`, `.rpSkel`, status line `.rpHint` | "Loading the HSR Layout report…" |
 | Empty | `emptyState(icon, title, text, cta)` | "No attendance for this day yet" + "Go to today" |
-| No network / server error | `reportError(r)` (tone `rpError`) + "Try again" | "Could not load the report" |
+| No network / server error | `reportError(r)` (tone `rpError`) + "Try again" | "Something went wrong. Please try again." |
 | No access (403) | `emptyState()` without a retry button | "You have no access to this location" |
 | Not found (404) | `emptyState()` with a way back | "This location no longer exists" + "Back to locations" |
 | Form error (400, 409, 422) | Text next to the form, or `state.error` + `message()` | The server message |

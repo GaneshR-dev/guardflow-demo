@@ -21,6 +21,12 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Plain error text rule · Claude Code · feat/ai-agents
+- Request: Use generic error text. Do not guess that the network or the connection failed. Users are in India and many are not native English speakers.
+- Changed: `AGENTS.md` §4 (failure table: "Something went wrong. Please try again." with "Try again"; no last load time; short, simple error text), `docs/UI-GUIDE.md` (example error text).
+- Tests: docs change only. `python -m pytest -q tests/`, `ruff check .` and `ruff format --check .` → 167 passed, 25 skipped; Ruff check and format pass.
+- Open items: the live screens still show the old error text (for example "Could not load the report"). They change when each screen is built. Design for #48 is in a design canvas (Figma plan limit). New issues #51 and #52; #46 and #48 updated.
+
 ## 2026-11-29 · Role agents for Claude Code · Claude Code · feat/ai-agents
 - Request: Add design, FE, BE, security and PM agents for all collaborators. Tell how to use them.
 - Changed: `.claude/agents/` (`fe-builder`, `be-builder`, `design-reviewer`, `security-reviewer`, `pm`), `AGENTS.md` §10, `README.md` ("Agents for Claude Code"). The reviewers cannot use Artifact or the write tools of the claude.ai Figma and Claude Docs connectors. `security-reviewer` has no Figma tools. `design-reviewer` names the Figma file key and the frame IDs of the Reports screens (read with the Figma MCP on 2026-11-29).
