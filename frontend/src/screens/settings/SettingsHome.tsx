@@ -1,4 +1,4 @@
-import { History, KeyRound, MapPin, UserRound, Users } from 'lucide-react';
+import { ClipboardCheck, History, KeyRound, MapPin, UserRound, Users } from 'lucide-react';
 import { useState } from 'react';
 import { uiRole, useSession } from '@/auth/session';
 import { signOut } from '@/auth/signOut';
@@ -30,6 +30,12 @@ export function SettingsHome() {
         <ul className="flex flex-col gap-2.5">
           <SettingsRow to="/employees" Icon={Users} title="Guards" count={guards} />
           <SettingsRow to="/locations" Icon={MapPin} title="Sites" count={d.locations.length} />
+          <SettingsRow
+            to="/settings/attendance-rules"
+            Icon={ClipboardCheck}
+            title="Attendance rules"
+            detail="Usual shift for guards"
+          />
         </ul>
         <h2 className="mt-6 mb-2.5 text-base font-bold">Account</h2>
         <ul className="flex flex-col gap-2.5">

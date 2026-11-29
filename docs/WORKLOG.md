@@ -21,6 +21,25 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Day and night shift separation (#48) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-separation
+- Request: Separate the guards and the records by shift on Attendance, Reports and Site detail. Add an optional usual shift for each guard and a company setting for it (issue #48).
+- Changed (backend): `backend/demo_db.py` (stable shift IDs, `active` flag, side table `demo_attendance_shifts` for the shift copy, `default_shift_id` on guards, `usual_shift_enabled` on companies, backfill). A side table, not new columns, so old positional inserts keep working.
+- Changed (backend): `backend/demo_shifts.py` (new): picks the shift at check-in. `EARLY_CHECKIN_MINUTES = 60`. The usual shift wins an overlap only when the setting is on. When no shift fits, the nearest start (until #51).
+- Changed (backend): `backend/demo_app.py`: 409 for a second check-in to the same shift instance; `GET /api/attendance` `by_shift=1` (the default keeps the old shape for `/app`); report shift fields; day summary by shift with `expected`; `GET` and `PATCH /api/settings/attendance-rules`. The `day` rule does not change.
+- Changed (backend): `backend/demo_reports.py` (Excel "Shift" column after "Location"; CSV `shift` last), `backend/demo_seed.py`.
+- Changed (frontend): Attendance shift sections (Now, Starts, finished; "Available"; "No shift"; "2nd shift today"; "Show N more" / "Show less"; Sonner toast with the shift name). `screens/attendance/shiftGroups.ts`, `ShiftGroup.tsx`, `ShiftSections.tsx` (new).
+- Changed (frontend): Reports Day grouped by shift (`screens/reports/dayGroups.ts`, new); new Site detail day cards with a bar for each shift; Guard sheet usual shift (default "No fixed shift").
+- Changed (frontend): new Settings › Attendance rules screen (`screens/settings/AttendanceRules.tsx`, `lib/rules.ts`); `ShiftSheet` keeps the shift IDs; plain error text on the changed screens; new shadcn `switch` and `radio-group`.
+- Changed (docs): `docs/GLOSSARY.md` (new words), `docs/UI-GUIDE.md` (Attendance, Reports, Site detail, Guard sheet, Settings, Sites).
+- Reviews: security review → 1 low finding (lock), fixed. Design review → 0 must fix; 2 should fix and 3 notes, all fixed.
+- Tests: `tests/test_shift_separation.py` (new) and changes to old tests. `python -m pytest -q tests/` → 190 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 261 passed (25 files).
+- Tests: browser at 390 px with the real API: Attendance sections and a check-in (the toast named the shift, the tiles changed), the Attendance rules switch saved, the Guard sheet usual shift field, Reports Day groups, Site detail cards.
+- Open items: Figma not updated (plan limit). The design is in the design canvas that the owner approved.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI).
+- Open items: a check-in after a shift ends goes to that finished shift (folded) until #51. Shift names with no label show the times until #52.
+- Open items: the error texts of the old app do not change. The local demo database has a test check-in for "Add Gueard".
+
 ## 2026-11-29 · Plain error text rule · Claude Code · feat/ai-agents
 - Request: Use generic error text. Do not guess that the network or the connection failed. Users are in India and many are not native English speakers.
 - Changed: `AGENTS.md` §4 (failure table: "Something went wrong. Please try again." with "Try again"; no last load time; short, simple error text), `docs/UI-GUIDE.md` (example error text).

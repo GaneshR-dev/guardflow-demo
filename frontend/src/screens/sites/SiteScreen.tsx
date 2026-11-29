@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { Clock, MapPin, Pencil, Users } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { uiRole, useSession } from '@/auth/session';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
@@ -28,7 +28,9 @@ export function SiteScreen() {
   const sites = useSites();
   const refresh = useRefreshSites();
   const [editing, setEditing] = useState(false);
-  const [editingShifts, setEditingShifts] = useState(false);
+  // `?shifts=1` opens the shift sheet at once (the "Add shifts" link on Attendance).
+  const [params, setParams] = useSearchParams();
+  const [editingShifts, setEditingShifts] = useState(() => admin && params.get('shifts') === '1');
   const [confirming, setConfirming] = useState(false);
   const site = sites.data?.find((l) => l.id === id);
 
@@ -184,7 +186,15 @@ export function SiteScreen() {
       {admin && (
         <>
           <SiteSheet open={editing} site={site} onClose={() => setEditing(false)} onSaved={refresh} />
-          <ShiftSheet open={editingShifts} site={site} onClose={() => setEditingShifts(false)} onSaved={refresh} />
+          <ShiftSheet
+            open={editingShifts}
+            site={site}
+            onClose={() => {
+              setEditingShifts(false);
+              if (params.has('shifts')) setParams({}, { replace: true });
+            }}
+            onSaved={refresh}
+          />
           <ConfirmDialog
             open={confirming}
             onOpenChange={(o) => !toggle.isPending && setConfirming(o)}

@@ -16,6 +16,9 @@ interface Props {
   onReset?: { label: string; action: () => void };
   // The time of the last good load, for example "10:42 am".
   loadedAt?: string;
+  // Plain text for no network and server errors: "Something went wrong. Please try again."
+  // (AGENTS.md §4). New and changed views use it; the other views move to it when they change.
+  plain?: boolean;
 }
 
 // The shared error state for a view that could not load its data. It shows the correct state
@@ -29,6 +32,7 @@ export function ScreenError({
   onChooseLocation,
   onReset,
   loadedAt,
+  plain,
 }: Props) {
   const status = isApiError(error) ? error.status : 0;
   const message = error instanceof Error ? error.message : 'Request failed';
@@ -87,8 +91,10 @@ export function ScreenError({
   return (
     <EmptyState
       icon={<WifiOff />}
-      title={`Could not load ${what}`}
-      text={friendlyError(status, message) + (onRetry ? ' Your filters stay the same.' : '')}
+      title={plain ? 'Something went wrong' : `Could not load ${what}`}
+      text={
+        plain ? 'Please try again.' : friendlyError(status, message) + (onRetry ? ' Your filters stay the same.' : '')
+      }
       tone="error"
     >
       {onRetry && (

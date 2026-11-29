@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, useLocation } from 'react-router';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
@@ -259,6 +259,38 @@ describe('Site screen', () => {
     await waitFor(() => expect(calls('PUT /api/settings/locations/loc-hsr/shifts')).toHaveLength(1));
     expect(body('PUT /api/settings/locations/loc-hsr/shifts')).toEqual({
       shifts: [{ label: 'Night', shift_start: '22:00', shift_end: '06:00' }],
+    });
+  });
+
+  test('edit shifts: each saved shift keeps its ID; a new shift has none; ?shifts=1 opens the sheet', async () => {
+    reply('GET /api/locations', {
+      status: 200,
+      body: SITES.map((l) =>
+        l.id === 'loc-hsr'
+          ? {
+              ...l,
+              shifts: [
+                { id: 's-day', label: null, shift_start: '09:00', shift_end: '18:00' },
+                { id: 's-night', label: 'Night', shift_start: '22:00', shift_end: '06:00' },
+              ],
+            }
+          : l,
+      ),
+    });
+    reply('PUT /api/settings/locations/loc-hsr/shifts', { status: 200, body: {} });
+    show('/locations/loc-hsr?shifts=1');
+    const sheet = await screen.findByRole('dialog', { name: /Edit shifts/ });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Remove shift 1' }));
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Add a shift' }));
+    fireEvent.change(within(sheet).getAllByLabelText('Start time')[1], { target: { value: '06:00' } });
+    fireEvent.change(within(sheet).getAllByLabelText('End time')[1], { target: { value: '14:00' } });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save shifts' }));
+    await waitFor(() => expect(calls('PUT /api/settings/locations/loc-hsr/shifts')).toHaveLength(1));
+    expect(body('PUT /api/settings/locations/loc-hsr/shifts')).toEqual({
+      shifts: [
+        { id: 's-night', label: 'Night', shift_start: '22:00', shift_end: '06:00' },
+        { label: null, shift_start: '06:00', shift_end: '14:00' },
+      ],
     });
   });
 

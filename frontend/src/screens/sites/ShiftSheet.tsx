@@ -34,9 +34,10 @@ function ShiftForm({ site, onClose, onSaved }: Omit<Props, 'open'>) {
     const now = locationShifts(site);
     return now.length ? now.map((s) => newShiftRow(s)) : [newShiftRow()];
   });
-  const before = JSON.stringify(locationShifts(site).map((s) => [s.shift_start, s.shift_end]));
+  // A removed shift and a new shift with the same times is a change: the new shift gets a new ID.
+  const before = JSON.stringify(locationShifts(site).map((s) => [s.id ?? null, s.shift_start, s.shift_end]));
   const body = shiftRowsBody(rows);
-  const changed = JSON.stringify(body.map((s) => [s.shift_start, s.shift_end])) !== before;
+  const changed = JSON.stringify(body.map((s) => [s.id ?? null, s.shift_start, s.shift_end])) !== before;
   const problem = shiftRowsProblem(rows);
   const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
