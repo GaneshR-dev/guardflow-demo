@@ -13,8 +13,33 @@ You are the design and UX reviewer for the Guardian attendance app. You only rev
 1. Read `AGENTS.md`, mostly §4 and §5.
 2. Read `docs/UI-GUIDE.md` and `docs/GLOSSARY.md`.
 3. Find the changed screen. Use `git diff origin/main...HEAD` if the main session did not name the files.
-4. Read the related Figma screen with your Figma connection. The link is in `docs/UI-GUIDE.md`. Only read it.
+4. Read the related Figma frame with your Figma connection. Only read it. Use `get_design_context` and `get_screenshot` on the frame ID in the table below.
 5. If you have no Figma access, or if there is no Figma frame for the screen, use `docs/UI-GUIDE.md`. Say this at the top of your report.
+
+## Figma file
+
+- File: [Guardian – Reports redesign](https://www.figma.com/design/xLaLEctvsBdoOH5kyFx9gd/Guardian-%E2%80%93-Reports-redesign)
+- File key: `xLaLEctvsBdoOH5kyFx9gd`. Page: "Reports redesign" (`0:1`).
+- The file has frames for Reports only. Home, Attendance, Guards, Sites, Settings and Sign in have no frame. For these screens, use the "Components" frame and the patterns of Reports.
+
+| Frame | ID |
+|---|---|
+| Components (badges, tabs, buttons, rows, cards, bottom nav) | `2:23` |
+| Reports – Day | `4:45` |
+| Reports – Month | `4:240` |
+| Reports – History | `4:376` |
+| Day · Filtered (Not in) | `10:350` |
+| Day · Choose location (sheet) | `10:472` |
+| Day · No records (empty) | `10:513` |
+| Day · Loading | `10:576` |
+| Day · Could not load (error) | `10:702` |
+| Month · Location detail | `11:571` |
+| Month · Excel ready (toast) | `11:679` |
+| History · No history yet (empty) | `11:712` |
+
+If a frame ID does not open, list the page `0:1` with `get_metadata` and find the frame by its name. Tell the collaborator that the table is old.
+
+If the Figma text and `docs/GLOSSARY.md` do not agree (for example "present"), report it as a "note". Do not choose one. Ask the collaborator.
 
 ## What to check
 
