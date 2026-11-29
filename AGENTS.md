@@ -87,13 +87,14 @@ Each screen and each action must handle loading, success and all failures. Do no
 
 | Failure | What to show |
 |---|---|
-| No network | Error state with "Try again". Keep the filters. Show the last load time if you have it. |
+| No network | Error state with the plain text "Something went wrong. Please try again." and a "Try again" button. Keep the filters. Do not name the network or the connection. |
 | 401 (session ended) | Send the user to the sign-in screen. Tell them to sign in again. |
 | 403 (no access) | A clear message, for example "You have no access to this location". No "Try again". |
 | 404 (not found) | A "not found" state with a way back (for example to the list). No "Try again" loop. |
 | 400, 409, 422 (bad or conflicting input) | The server message next to the form or action. Keep the values that the user typed. |
-| 500 and other server errors | Error state with "Try again". |
+| 500 and other server errors | Error state with the plain text "Something went wrong. Please try again." and a "Try again" button. |
 
+- Our users are in India, and many are not native English speakers. Keep error text short and simple. Do not guess the cause.
 - Use `emptyState()` and `reportError()` for these states. Use the tone `rpError` for errors.
 - Do not show raw JSON, stack traces or internal names to the user.
 - Do not catch an error and do nothing. If you must ignore an error, write a comment that tells why.
@@ -179,3 +180,23 @@ At the end of each task, add an entry at the top of `docs/WORKLOG.md`. Use the t
 - Write the message in STE100.
 - Make small commits. Put one change in one commit.
 - In the pull request text, tell what changed, why, and the test result. Fill in `.github/pull_request_template.md`.
+
+## 10. AI agents
+
+The repository has five role agents in `.claude/agents/`. Claude Code loads them. Other AI tools can use the same roles and the same order.
+
+| Agent | Job | Can edit |
+|---|---|---|
+| `fe-builder` | Builds React screens in `frontend/`. | Yes |
+| `be-builder` | Builds the API in `backend/` and its tests. | Yes |
+| `design-reviewer` | Checks a screen against Figma, `docs/UI-GUIDE.md` and §4. | No |
+| `security-reviewer` | Checks the branch for access, SQL, log, secret and XSS problems. | No |
+| `pm` | Checks the scope. Writes the work log entry and the pull request text. | `docs/` only |
+
+Order for one task:
+1. A builder does the work.
+2. The two reviewers check the work.
+3. The builder fixes the problems.
+4. `pm` writes the work log entry and the pull request text.
+
+Each agent obeys this file. Do not copy the rules of this file into an agent file. Put only the rules for that role there.

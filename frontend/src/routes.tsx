@@ -14,6 +14,7 @@ import { SiteScreen } from '@/screens/sites/SiteScreen';
 import { Access } from '@/screens/settings/Access';
 import { AccessUser } from '@/screens/settings/AccessUser';
 import { Activity } from '@/screens/settings/Activity';
+import { AttendanceRules } from '@/screens/settings/AttendanceRules';
 import { Profile } from '@/screens/settings/Profile';
 import { SettingsHome } from '@/screens/settings/SettingsHome';
 
@@ -53,6 +54,7 @@ export function AppRoutes() {
             <Route path="/settings/access" element={<Access />} />
             <Route path="/settings/access/:id" element={<AccessUser />} />
             <Route path="/settings/activity" element={<Activity />} />
+            <Route path="/settings/attendance-rules" element={<AttendanceRules />} />
           </Route>
         </Route>
       </Route>

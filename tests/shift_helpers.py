@@ -51,8 +51,8 @@ def temporary_shifts(engine, location_id, shifts):
             for row in saved_rows:
                 c.execute(
                     text(
-                        "INSERT INTO demo_location_shifts (id,location_id,label,shift_start,shift_end,position) "
-                        "VALUES (:id,:location_id,:label,:shift_start,:shift_end,:position)"
+                        "INSERT INTO demo_location_shifts (id,location_id,label,shift_start,shift_end,position,active) "
+                        "VALUES (:id,:location_id,:label,:shift_start,:shift_end,:position,:active)"
                     ),
                     row,
                 )

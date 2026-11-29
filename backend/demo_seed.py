@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import timedelta
 
-from demo_db import DEMO_MODE, engine
+from demo_db import DEMO_MODE, backfill_attendance_shifts, engine
 from demo_security import insert_user, iso_dt, local_today, password_hash
 from sqlalchemy import text
 
@@ -35,6 +35,15 @@ def seed_demo() -> None:
                     "shift_end": row[5],
                 },
             )
+            if row[4]:
+                # The same shift row that the boot migration makes for a site with a legacy pair.
+                c.execute(
+                    text(
+                        "INSERT INTO demo_location_shifts (id,location_id,label,shift_start,shift_end,position) "
+                        "VALUES (:id,:location,NULL,:start,:end,0)"
+                    ),
+                    {"id": row[0] + "-shift-1", "location": row[0], "start": row[4], "end": row[5]},
+                )
         employees = [
             ("EMP1024", "Deepak Kumar", "+91 90000 11024", "Senior Guard", "loc-hsr"),
             ("EMP1031", "Ananya Rao", "+91 90000 11031", "Guard", "loc-hsr"),
@@ -151,6 +160,8 @@ def seed_demo() -> None:
                     "source": "fictional sample history",
                 },
             )
+        # The sample history gets the shift of each check-in, as the boot migration does.
+        backfill_attendance_shifts(c)
 
 
 def seed_access() -> None:

@@ -11,6 +11,14 @@ The old app (`attendance-app.js`) does not change. Each screen gets these words 
 | Guard | A person whose attendance the app records. | employee, staff, worker |
 | Site | A place where guards work, for example a client branch. | location, branch |
 | Shift | A time window at a site, for example 9:00 am – 6:00 pm (IST). | duty (as a noun) |
+| Now | Badge on the shift that runs at this time. | — |
+| Usual shift | The shift that a guard normally works. Optional. The guard can still check in to any shift. | default shift, "fixed shift" alone (use only "No fixed shift") |
+| Expected | Header count of guards with this usual shift before the shift starts, for example "11 expected". | due, planned |
+| Not started | Card status of a guard whose usual shift has not started yet. Grey, with an empty dot. | upcoming, pending |
+| No fixed shift | A guard with no usual shift. | — |
+| Available | On Attendance: guards with no check-in today who are not listed under a shift. | free, idle |
+| 2nd shift today | Tag on the second check-in of a guard on the same day ("2nd shift" in a report of a past day). | double shift, overtime |
+| No shift | A check-in from before the shifts were set. It has no shift. | — |
 | Check in (verb) | Record that a guard started work at a site. | clock in, sign in |
 | Check-in (noun) | The record of a guard who started work. | — |
 | Check out (verb) | Record that a guard finished work at a site. | clock out, sign out |
@@ -38,7 +46,7 @@ The bottom menu has 4 tabs. Guards and Sites open from Settings.
 | Attendance | Mark attendance |
 | Reports | Reports |
 | Settings | Settings |
-| — (from Settings) | Guards, Sites, My profile, User access, Activity log |
+| — (from Settings) | Guards, Sites, Attendance rules, My profile, User access, Activity log |
 | — (owner only) | Your companies |
 
 ## Rules for app text

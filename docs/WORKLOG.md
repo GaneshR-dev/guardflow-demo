@@ -21,6 +21,50 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Day and night shift separation (#48) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-separation
+- Request: Separate the guards and the records by shift on Attendance, Reports and Site detail. Add an optional usual shift for each guard and a company setting for it (issue #48).
+- Changed (backend): `backend/demo_db.py` (stable shift IDs, `active` flag, side table `demo_attendance_shifts` for the shift copy, `default_shift_id` on guards, `usual_shift_enabled` on companies, backfill). A side table, not new columns, so old positional inserts keep working.
+- Changed (backend): `backend/demo_shifts.py` (new): picks the shift at check-in. `EARLY_CHECKIN_MINUTES = 60`. The usual shift wins an overlap only when the setting is on. When no shift fits, the nearest start (until #51).
+- Changed (backend): `backend/demo_app.py`: 409 for a second check-in to the same shift instance; `GET /api/attendance` `by_shift=1` (the default keeps the old shape for `/app`); report shift fields; day summary by shift with `expected`; `GET` and `PATCH /api/settings/attendance-rules`. The `day` rule does not change.
+- Changed (backend): `backend/demo_reports.py` (Excel "Shift" column after "Location"; CSV `shift` last), `backend/demo_seed.py`.
+- Changed (frontend): Attendance shift sections (Now, Starts, finished; "Available"; "No shift"; "2nd shift today"; "Show N more" / "Show less"; Sonner toast with the shift name). `screens/attendance/shiftGroups.ts`, `ShiftGroup.tsx`, `ShiftSections.tsx` (new).
+- Changed (frontend): Reports Day grouped by shift (`screens/reports/dayGroups.ts`, new); new Site detail day cards with a bar for each shift; Guard sheet usual shift (default "No fixed shift").
+- Changed (frontend): new Settings › Attendance rules screen (`screens/settings/AttendanceRules.tsx`, `lib/rules.ts`); `ShiftSheet` keeps the shift IDs; plain error text on the changed screens; new shadcn `switch` and `radio-group`.
+- Changed (docs): `docs/GLOSSARY.md` (new words), `docs/UI-GUIDE.md` (Attendance, Reports, Site detail, Guard sheet, Settings, Sites).
+- Reviews: security review → 1 low finding (lock), fixed. Design review → 0 must fix; 2 should fix and 3 notes, all fixed.
+- Tests: `tests/test_shift_separation.py` (new) and changes to old tests. `python -m pytest -q tests/` → 190 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 261 passed (25 files).
+- Tests: browser at 390 px with the real API: Attendance sections and a check-in (the toast named the shift, the tiles changed), the Attendance rules switch saved, the Guard sheet usual shift field, Reports Day groups, Site detail cards.
+- Open items: Figma not updated (plan limit). The design is in the design canvas that the owner approved.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI).
+- Open items: a check-in after a shift ends goes to that finished shift (folded) until #51. Shift names with no label show the times until #52.
+- Open items: the error texts of the old app do not change. The local demo database has a test check-in for "Add Gueard".
+
+## 2026-11-29 · Plain error text rule · Claude Code · feat/ai-agents
+- Request: Use generic error text. Do not guess that the network or the connection failed. Users are in India and many are not native English speakers.
+- Changed: `AGENTS.md` §4 (failure table: "Something went wrong. Please try again." with "Try again"; no last load time; short, simple error text), `docs/UI-GUIDE.md` (example error text).
+- Tests: docs change only. `python -m pytest -q tests/`, `ruff check .` and `ruff format --check .` → 167 passed, 25 skipped; Ruff check and format pass.
+- Open items: the live screens still show the old error text (for example "Could not load the report"). They change when each screen is built. Design for #48 is in a design canvas (Figma plan limit). New issues #51 and #52; #46 and #48 updated.
+
+## 2026-11-29 · Role agents for Claude Code · Claude Code · feat/ai-agents
+- Request: Add design, FE, BE, security and PM agents for all collaborators. Tell how to use them.
+- Changed: `.claude/agents/` (`fe-builder`, `be-builder`, `design-reviewer`, `security-reviewer`, `pm`), `AGENTS.md` §10, `README.md` ("Agents for Claude Code"). The reviewers cannot use Artifact or the write tools of the claude.ai Figma and Claude Docs connectors. `security-reviewer` has no Figma tools. `design-reviewer` names the Figma file key and the frame IDs of the Reports screens (read with the Figma MCP on 2026-11-29).
+- Tests: `pytest -q tests/` → 167 passed, 25 skipped. `ruff check` and `ruff format --check` pass. No code change. In a new session: all five agents load; the tool limits work; the builders tell the correct rules in a dry run; `security-reviewer` (guard edit endpoint), `design-reviewer` (Reports) and `pm` (this branch) gave correct reports and edited no files.
+- Open items: Wildcards in `disallowedTools` do not work, so the limits block only the `mcp__claude_ai_*` names. Figma was not read in the test, because headless mode refused the Figma permission. The test reviews found problems in Reports (glossary words, an unhandled sites error) and a test gap in `test_employee_edit.py`. These are not fixed.
+
+## 2026-11-29 · Stop a second save after a fast reply · Claude Code · fix/single-submit-lock
+- Request: Make the frontend CI pass. The Sites test "?add=1 opens the sheet…" failed at random on main and on PR #49.
+- Cause: `useSingleSubmit()` unlocked when the save ended. The route change after "Add site" renders in a transition, so on a slow computer the button stayed on the screen. The second tap of a double tap then sent a second POST. A real double tap with a fast network can do the same.
+- Changed: `lib/useSingleSubmit.ts` (new option `closesOnSuccess`: the lock stays on after success, and goes off after a failure). The six sheets that close after a save use it: `SiteSheet`, `ShiftSheet`, `GuardSheet`, `EditTimesSheet`, `Access` (add a supervisor), `AccessUser` (new password). Profile and the site access save stay as they are.
+- Tests: `lib/useSingleSubmit.test.ts` (new, 4 tests). `npm test` → 227 passed. lint, format, typecheck and build pass. `pytest -q tests/` and Ruff pass.
+- Open items: The CI timing could not be made again on this computer (the Sites test passed 8 times of 8). The fix is checked by the unit tests and by CI. Not checked in the browser.
+
+## 2026-11-18 · Build the React app in a Dockerfile · Instinct · feat/docker-react-build
+- Request: Make the live deploy build and serve the React app at /next.
+- Changed: Dockerfile, .dockerignore. A Node 22 stage builds frontend/dist. The Python stage copies it and starts the API.
+- Tests: A build command on the Python builder failed ("npm: command not found"). npm ci and npm run build pass on Node 22 locally. Docker build not tested yet. The first Docker build is the live deploy after merge. One Sites test fails at random on main too.
+- Open items: Check /next after the deploy.
+
 ## 2026-11-18 · React Sites screens · Claude Code · feat/react-sites
 - Request: Move the Sites screens to React. Add "Edit site" (name and area). The site shows a guard count with a link to Guards. Keep the supervisor choice as it is today.
 - Changed: `backend/demo_app.py` (new `PATCH /api/settings/locations/{id}`; the site ID is optional on create; the disable messages say "guard" and "site"), `screens/Sites.tsx`, `screens/sites/` (`SiteScreen`, `SiteSheet`, `ShiftSheet`, `ShiftFields`, `SiteRow`, `data.ts`), `lib/shift.ts` (`shiftRowsProblem`), `routes.tsx`, Home and Attendance ("Add a site" → `/locations?add=1`), `screens/settings/data.ts`.

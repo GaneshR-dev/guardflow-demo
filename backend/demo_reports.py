@@ -7,7 +7,18 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Border, Font, PatternFill, Side
 from openpyxl.utils import get_column_letter
 
-HEADERS = ["Date", "Entry time", "Exit time", "Employee ID", "Employee name", "Location", "Status", "Source", "Notes"]
+HEADERS = [
+    "Date",
+    "Entry time",
+    "Exit time",
+    "Employee ID",
+    "Employee name",
+    "Location",
+    "Shift",
+    "Status",
+    "Source",
+    "Notes",
+]
 
 
 def excel_timestamp(raw, tz, label, notes):
@@ -48,6 +59,7 @@ def attendance_workbook(rows, tz, month, day="", location="All permitted locatio
             row["employee_id"],
             row["name"],
             row["location"],
+            row.get("shift") or None,
             row["status"].replace("_", " "),
             row["source"],
             "; ".join(notes),
@@ -69,7 +81,7 @@ def attendance_workbook(rows, tz, month, day="", location="All permitted locatio
         cell.font = Font(name="Calibri", bold=True, color="FFFFFF", size=11)
         cell.alignment = Alignment(vertical="center", wrap_text=True)
     ws.row_dimensions[1].height = 28
-    for i, width in enumerate([17, 14, 14, 19, 27, 32, 17, 27, 48], 1):
+    for i, width in enumerate([17, 14, 14, 19, 27, 32, 22, 17, 27, 48], 1):
         ws.column_dimensions[get_column_letter(i)].width = width
     ws.freeze_panes = "D2"
     ws.auto_filter.ref = ws.dimensions

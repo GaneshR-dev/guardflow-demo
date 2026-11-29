@@ -4,19 +4,22 @@ import { ErrorBanner } from '@/components/ErrorBanner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
+import { RadioGroup, RadioGroupItem } from '@/components/ui/radio-group';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { shortLoc } from '@/lib/format';
+import { useAttendanceRules } from '@/lib/rules';
+import { shiftName, shiftTimes } from '@/lib/shift';
 import { toast } from '@/lib/toast';
-import type { AddGuardAnswer, Employee, Location } from '@/types/api';
+import type { AddGuardAnswer, Employee, Location, Shift } from '@/types/api';
 import { useSingleSubmit } from '@/lib/useSingleSubmit';
 
 interface Props {
   open: boolean;
   // Edit this guard. Without it, the sheet adds a new guard.
   guard?: Employee | null;
-  // A fixed site (Attendance): the sheet has no site field.
-  site?: { id: string; name: string };
+  // A fixed site (Attendance): the sheet has no site field. `shifts` are its active shifts.
+  site?: { id: string; name: string; shifts?: Shift[] };
   // The sites for the site field. Only active sites can get a guard.
   sites?: Location[];
   // The first value of the site field when the sheet adds a guard ('' = no site yet).
@@ -47,13 +50,27 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
     name: guard?.name ?? '',
     phone: guard?.phone ?? '',
     site: site?.id ?? guard?.location_id ?? defaultSite,
+    // The usual shift. '' = "No fixed shift", the start value for a new guard.
+    shift: guard?.default_shift_id ?? '',
   };
   const [values, setValues] = useState(start);
-  const changed = values.name !== start.name || values.phone !== start.phone || values.site !== start.site;
+  const changed =
+    values.name !== start.name ||
+    values.phone !== start.phone ||
+    values.site !== start.site ||
+    values.shift !== start.shift;
   const moved = editing && values.site !== start.site;
   const choices = sites.filter((l) => l.active || l.id === start.site);
+  // "Usual shift" shows only when the rule is on and the chosen site has shifts. A failed load
+  // of the rule hides the field; the guard then keeps the usual shift that the server has.
+  const rules = useAttendanceRules();
+  const siteShifts = (site ? site.shifts : sites.find((l) => l.id === values.site)?.shifts) || [];
+  const shiftChoices = siteShifts
+    .filter((x): x is Shift & { id: string } => !!x.id)
+    .sort((a, b) => a.shift_start.localeCompare(b.shift_start));
+  const askShift = !!rules.data?.usual_shift_enabled && shiftChoices.length > 0;
 
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
       api<AddGuardAnswer>(guard ? `/api/employees/${encodeURIComponent(guard.id)}` : '/api/employees', {
@@ -62,6 +79,7 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
           name: values.name.trim(),
           phone: values.phone.trim(),
           location_id: values.site || null,
+          ...(askShift ? { default_shift_id: values.shift || null } : {}),
         }),
       }),
     onSuccess: (r) => {
@@ -75,7 +93,9 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
     if (!editing || changed) once(() => save.mutateAsync());
   };
   const error = save.error && friendlyError(isApiError(save.error) ? save.error.status : 0, save.error.message);
-  const set = (k: keyof typeof values) => (v: string) => setValues((old) => ({ ...old, [k]: v }));
+  const set = (k: keyof typeof values) => (v: string) =>
+    // A new site clears the usual shift: the shifts belong to a site.
+    setValues((old) => ({ ...old, [k]: v, ...(k === 'site' && v !== old.site ? { shift: '' } : {}) }));
 
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3.5 px-5 pb-6">
@@ -85,7 +105,6 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
           {guard ? `Guard ID ${guard.id}.` : site ? `The guard joins ${site.name}.` : 'The app gives the guard ID.'}
         </SheetDescription>
       </SheetHeader>
-      <ErrorBanner message={error} />
       <fieldset disabled={save.isPending} className="flex flex-col gap-3">
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="ag-name">Name</Label>
@@ -140,7 +159,41 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
             )}
           </div>
         )}
+        {askShift && (
+          <div role="group" aria-labelledby="ag-shift-label" className="flex flex-col gap-1.5">
+            <span id="ag-shift-label" className="text-sm font-medium">
+              Usual shift <span className="font-normal text-muted-foreground">(optional)</span>
+            </span>
+            <RadioGroup
+              aria-labelledby="ag-shift-label"
+              value={values.shift || 'none'}
+              onValueChange={(v) => set('shift')(v === 'none' ? '' : v)}
+              className="gap-2"
+            >
+              {[
+                ...shiftChoices.map((x) => ({
+                  id: x.id,
+                  name: shiftName(x),
+                  times: x.label?.trim() ? shiftTimes(x) : '',
+                })),
+                { id: 'none', name: 'No fixed shift', times: '' },
+              ].map((o) => (
+                <label
+                  key={o.id}
+                  htmlFor={`ag-shift-${o.id}`}
+                  className="tap-card flex min-h-12 cursor-pointer items-center gap-3 rounded-xl border bg-card px-3.5 py-2 has-[[data-state=checked]]:border-blue has-[[data-state=checked]]:bg-blue-tint"
+                >
+                  <RadioGroupItem id={`ag-shift-${o.id}`} value={o.id} />
+                  <span className="flex-1 text-[15px] font-semibold">{o.name}</span>
+                  {o.times && <span className="text-[13px] text-muted-foreground">{o.times}</span>}
+                </label>
+              ))}
+            </RadioGroup>
+            <small className="text-[13px] text-muted-foreground">The guard can still check in to any shift.</small>
+          </div>
+        )}
       </fieldset>
+      <ErrorBanner message={error} />
       <div className="mt-1 grid grid-cols-2 gap-2">
         <Button type="button" variant="outline" className="h-12" disabled={save.isPending} onClick={onClose}>
           Cancel

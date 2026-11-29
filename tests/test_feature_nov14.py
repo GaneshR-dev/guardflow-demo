@@ -280,6 +280,7 @@ def test_sqlite_migration_preserves_existing_data(tmp_path, monkeypatch):
                 "role": "Guard",
                 "location_id": "loc-hsr",
                 "active": 1,
+                "default_shift_id": None,
                 "company_id": "company-1",
             }
         ]

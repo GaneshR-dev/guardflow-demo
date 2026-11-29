@@ -7,11 +7,14 @@ import { cn } from '@/lib/utils';
 interface Props {
   name: string;
   id: string;
-  // The status text and its colour class, for example "Checked in 9:04 am" in green.
-  status?: { text: string; tone: string };
+  // The status text and its colour class, for example "Checked in 9:04 am" in green. `hollow`
+  // shows an empty grey dot (a guard whose shift has not started).
+  status?: { text: string; tone: string; hollow?: boolean };
   // Extra text after the ID, for example the home site of an ad hoc guard.
   meta?: string;
   adhoc?: boolean;
+  // A short tag after the name, for example "2nd shift today".
+  tag?: string;
   faded?: boolean;
   // The edit button (admin). It shows at the top right of the card.
   edit?: ReactNode;
@@ -20,7 +23,7 @@ interface Props {
 }
 
 // One guard card: initials, name and guard ID at the top; the status and one action at the bottom.
-export function GuardCard({ name, id, status, meta, adhoc, faded, edit, action }: Props) {
+export function GuardCard({ name, id, status, meta, adhoc, tag, faded, edit, action }: Props) {
   return (
     <li className={cn('rounded-2xl border bg-card p-4', faded && 'opacity-70')}>
       <div className="flex items-start gap-3">
@@ -38,6 +41,11 @@ export function GuardCard({ name, id, status, meta, adhoc, faded, edit, action }
                 ad hoc
               </span>
             )}
+            {tag && (
+              <span className="ml-1.5 rounded-full bg-blue-tint px-2 py-0.5 align-middle text-[11px] font-semibold whitespace-nowrap text-blue-text">
+                {tag}
+              </span>
+            )}
           </strong>
           <small className="text-[13px] text-muted-foreground">
             {id}
@@ -50,7 +58,13 @@ export function GuardCard({ name, id, status, meta, adhoc, faded, edit, action }
         <div className="mt-3 flex items-center justify-between gap-3">
           {status ? (
             <span className={cn('flex items-center gap-2 text-sm font-semibold', status.tone)}>
-              <span aria-hidden="true" className="size-2 shrink-0 rounded-full bg-current" />
+              <span
+                aria-hidden="true"
+                className={cn(
+                  'size-2 shrink-0 rounded-full',
+                  status.hollow ? 'border-[1.5px] border-current' : 'bg-current',
+                )}
+              />
               {status.text}
             </span>
           ) : (

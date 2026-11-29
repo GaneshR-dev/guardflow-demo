@@ -2,6 +2,7 @@
 // backend/demo_app.py) and checks it again. Times are IST "HH:MM". Minutes count from 00:00 on the
 // record day, so a value can be below 0 (the day before) or above 1440 (the next day).
 import type { Shift } from '@/types/api';
+import { fmtShift } from './format';
 
 const DAY = 24 * 60;
 
@@ -66,9 +67,19 @@ export function addDay(day: string, days = 1) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
+// "8:00 pm – 8:00 am".
+export const shiftTimes = (s: { shift_start?: string | null; shift_end?: string | null }) =>
+  `${fmtShift(s.shift_start)} – ${fmtShift(s.shift_end)}`;
+
+// The name of a shift in the app: its label, or its times when it has no label.
+export const shiftName = (s: { label?: string | null; shift_start?: string | null; shift_end?: string | null }) =>
+  s.label?.trim() || shiftTimes(s);
+
 // One row of the shift editor. Empty times are allowed while the user types.
 export interface ShiftRow {
   key: number;
+  // The ID of a saved shift. The server keeps the same shift (and its links) when the save sends it.
+  id?: string;
   label?: string | null;
   start: string;
   end: string;
@@ -80,6 +91,7 @@ let nextKey = 1;
 // A new editor row, empty or from a saved shift. The key keeps React rows in place.
 export const newShiftRow = (s?: Shift): ShiftRow => ({
   key: nextKey++,
+  id: s?.id,
   label: s?.label ?? null,
   start: s?.shift_start ?? '',
   end: s?.shift_end ?? '',
@@ -107,7 +119,14 @@ export function shiftRowsProblem(rows: ShiftRow[]): { row: number; text: string 
 
 // The rows with times, in the shape that the server takes.
 export const shiftRowsBody = (rows: ShiftRow[]) =>
-  rows.filter((r) => r.start && r.end).map((r) => ({ label: r.label || null, shift_start: r.start, shift_end: r.end }));
+  rows
+    .filter((r) => r.start && r.end)
+    .map((r) => ({
+      ...(r.id ? { id: r.id } : {}),
+      label: r.label || null,
+      shift_start: r.start,
+      shift_end: r.end,
+    }));
 
 // An overnight shift: the end time is before the start time, so it ends the next day.
 export const endsNextDay = (start: string, end: string) => !!start && !!end && end < start;

@@ -73,7 +73,7 @@ function EditTimesForm({ record, site, day, onClose, onSaved }: Props & { record
     setValues((v) => ({ ...v, check_out: checkOut }));
   };
 
-  const once = useSingleSubmit();
+  const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
       api('/api/attendance/times', {
