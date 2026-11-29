@@ -21,6 +21,12 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Role agents for Claude Code · Claude Code · feat/ai-agents
+- Request: Add design, FE, BE, security and PM agents for all collaborators. Tell how to use them.
+- Changed: `.claude/agents/` (`fe-builder`, `be-builder`, `design-reviewer`, `security-reviewer`, `pm`), `AGENTS.md` §10, `README.md` ("Agents for Claude Code").
+- Tests: `pytest -q tests/` → 167 passed, 25 skipped. `ruff check` and `ruff format --check` pass. No code change.
+- Open items: The agents were not started yet. Claude Code loads agents only when a session starts. Test them in a new session.
+
 ## 2026-11-18 · Build the React app in a Dockerfile · Instinct · feat/docker-react-build
 - Request: Make the live deploy build and serve the React app at /next.
 - Changed: Dockerfile, .dockerignore. A Node 22 stage builds frontend/dist. The Python stage copies it and starts the API.
