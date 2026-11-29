@@ -5,7 +5,7 @@ import { Button } from '@/components/ui/button';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { locationShifts, shortLoc } from '@/lib/format';
-import { newShiftRow, shiftRowsBody, shiftRowsProblem, type ShiftRow } from '@/lib/shift';
+import { displayNames, newShiftRow, shiftRowsBody, shiftRowsProblem, syncShiftNames, type ShiftRow } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import { useSingleSubmit } from '@/lib/useSingleSubmit';
 import type { Location } from '@/types/api';
@@ -32,12 +32,16 @@ export function ShiftSheet({ open, site, onClose, onSaved }: Props) {
 function ShiftForm({ site, onClose, onSaved }: Omit<Props, 'open'>) {
   const [rows, setRows] = useState<ShiftRow[]>(() => {
     const now = locationShifts(site);
-    return now.length ? now.map((s) => newShiftRow(s)) : [newShiftRow()];
+    return now.length ? syncShiftNames(now.map((s) => newShiftRow(s))) : [newShiftRow()];
   });
   // A removed shift and a new shift with the same times is a change: the new shift gets a new ID.
-  const before = JSON.stringify(locationShifts(site).map((s) => [s.id ?? null, s.shift_start, s.shift_end]));
+  // A name compares as it shows: no name and its display name ("Morning shift 2") are the same.
+  const key = (list: { id?: string; label?: string | null; shift_start: string; shift_end: string }[]) => {
+    const names = displayNames(list);
+    return JSON.stringify(list.map((s, i) => [s.id ?? null, names[i], s.shift_start, s.shift_end]));
+  };
   const body = shiftRowsBody(rows);
-  const changed = JSON.stringify(body.map((s) => [s.id ?? null, s.shift_start, s.shift_end])) !== before;
+  const changed = key(body) !== key(locationShifts(site));
   const problem = shiftRowsProblem(rows);
   const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({

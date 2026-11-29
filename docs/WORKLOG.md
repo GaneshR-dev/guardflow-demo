@@ -21,6 +21,62 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Usual shift hint in the guard sheet (#54) · Claude Code (pm, fe-builder, design-reviewer) · feat/add-guard-shift-hint
+- Request: "Add guard" has no shift choice. The PM decides if it is needed (issue #54).
+- Decision (pm agent, owner agreed): Option C. With "Usual shift for guards" on, the field shows as before. With it off and a site with shifts, one plain line tells where to turn it on. No field and no line for a site with no shifts or when the rules do not load. No backend change.
+- Changed: `frontend/src/components/GuardSheet.tsx` (the hint line), `GuardSheet.test.tsx` (6 cases), `docs/UI-GUIDE.md` (Guard sheet).
+- Tests: vitest 296 passed (25 files). Lint, format, typecheck and build pass. No backend change, so pytest did not change (231 passed, 25 skipped on the base branch). Browser at 390 px with the real API: with the setting off, "Add guard" with HSR Layout shows the hint and no shift choice. The setting was turned on again after the test.
+- Design review: 0 must fix, 0 should fix, 2 notes. The setting name now has quotes. The line wraps to 2 lines at 390 px (kept).
+- Open items: look at this decision again in #57 after 2 weeks of the trial. Merge after #62.
+
+## 2026-11-29 · Clear shift names (#52) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-names
+- Request: Give each shift a clear name from its start time. Let the admin change the name. Show the name with the times everywhere (issue #52).
+- Name rule: start 04:00–10:59 "Morning shift", 11:00–15:59 "Afternoon shift", 16:00–19:59 "Evening shift", 20:00–03:59 "Night shift".
+- Name rule: a label wins. Same names in one site get " 2", " 3". Maximum 20 characters. An empty name = no label.
+- Decision by Claude Code: "Morning shift", not "Morning" as the issue said, so that a name is clear alone.
+- Decision by Claude Code: an empty name is not a 422 (the issue said 422). It clears the label, and the suggested name shows.
+- Changed (backend): `backend/demo_shifts.py` (`suggest_shift_name()`, `display_names()`, `with_names()`, `clean_label()`, `MAX_SHIFT_LABEL = 20`).
+- Changed (backend): `backend/demo_app.py` (`name` on each shift in API answers; the check-in copy stores the display name; PUT shifts: trim, empty → null, more than 20 → 422).
+- Changed (backend): old records with no label get the suggested name in reports, Excel, CSV and rows. No database change.
+- Changed (frontend): `lib/shiftNames.ts` (new), `lib/shift.ts`, `lib/format.ts`, `types/api.ts`.
+- Changed (frontend): "Name" field (48 px) in each shift row (`ShiftFields.tsx`, `ShiftSheet.tsx`). It follows the start time until the admin types, and shows the numbered display name.
+- Changed (frontend): more than 20 characters shows "Use 20 letters or fewer." and disables Save.
+- Changed (frontend): "<name> · <start> – <end>" in the Sites list and the site screen (`SiteRow.tsx`, `SiteScreen.tsx`).
+- Changed (frontend): names in Attendance, Reports Day, Site detail, Guard sheet, Edit times and the toasts.
+- Changed (docs): `docs/GLOSSARY.md` (shift name and the 4 default names), `docs/UI-GUIDE.md` (shift sheet name field, names in the app).
+- Reviews: security review → no problems. 1 test gap (formula in exports) closed with a test.
+- Reviews: design review → 0 must fix; 1 should fix and 1 note fixed. 2 notes kept: a 7-line card for a site with 5 shifts fits at 390 px; "letters" also counts spaces.
+- Tests: `tests/test_shift_names.py` (new) and changes to old tests. `python -m pytest -q tests/` → 231 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 291 passed (25 files).
+- Tests: browser at 390 px with the real API: HSR Layout shows "Morning shift", "Night shift", "Morning shift 2" on the site screen and in the sheet.
+- Tests: browser: a 21-character name shows the error and disables Save. Nothing was saved.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI). Merge this PR after #61.
+- Open items: the number rule is case-sensitive ("Gate A" and "gate a" get no number).
+- Open items: the local demo database has 3 shifts at HSR Layout. Another collaborator added them during tests.
+
+## 2026-11-29 · Buffer time for check-in and check-out (#46) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/buffer-time
+- Request: Add a company check-in buffer and check-out buffer. Keep the real times and give billed times to the reports (issue #46).
+- Owner decisions: a check-in from start − buffer to start + buffer is on time and is billed from the shift start.
+- Owner decisions: a check-in after start + buffer is late. It gets a "Late" tag and is billed from the real time.
+- Owner decisions: the screens and Excel show the billed times. The buffer at check-in time is stored, so a later change does not change history.
+- Decision by Claude Code (told to the owner): the billed check-out is the real check-out, capped at the shift end.
+- Changed (backend): `backend/demo_db.py` (company settings `checkin_buffer_minutes`, default 60, and `checkout_buffer_minutes`, default 0; `arrival`, `billed_check_in`, `billed_check_out` on `demo_attendance_shifts`).
+- Changed (backend): `backend/demo_shifts.py` (the company setting replaces `EARLY_CHECKIN_MINUTES`; `arrival()` and the billed times).
+- Changed (backend): `backend/demo_app.py` (`PATCH /api/settings/attendance-rules`: admin only, values 0, 15, 30, 45, 60, else 422, `audit()`; edit-times check-out limit = shift end + check-out buffer; new fields on attendance and report rows; `late` counts in the summary).
+- Changed (backend): `backend/demo_reports.py` (Excel "Billed in", "Billed out", "Arrival" after "Exit time"; CSV columns added at the end).
+- Changed (frontend): Settings › Attendance rules "Buffer time" with two 5-choice controls (`screens/settings/BufferChoice.tsx`, new; `AttendanceRules.tsx`, `lib/rules.ts`).
+- Changed (frontend): "Late" tag on the Attendance and Reports Day cards; "Billed …" line on Reports Day; "· N late" in the Day summary; Edit times limit with the check-out buffer (`lib/shift.ts`, `EditTimesSheet.tsx`); `types/api.ts`; `index.css` (no `tap-tab` hover on a checked or disabled choice).
+- Changed (docs): `docs/GLOSSARY.md` ("Late", "Billed", "Check-in buffer", "Check-out buffer"), `docs/UI-GUIDE.md` (Attendance, Settings, Reports Day, Edit times).
+- Reviews: security review → 1 low finding (no guard for an unreadable stored shift time in edit times), fixed. Design review → 0 must fix, 0 should fix, 4 notes, all fixed.
+- Tests: `tests/test_buffer_time.py` (new) and changes to old tests. `python -m pytest -q tests/` → 210 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 278 passed (25 files).
+- Tests: browser at 390 px with the real API: the buffer controls are 44 px high, and each choice saves with "Saved". The check-out buffer was set to 15, checked on the server and set back to Off.
+- Tests: not tested in the browser: the "Late" tag and the "Billed" line (they need a late check-in in a running shift). API tests and vitest cover them.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI). Merge this PR after #60.
+- Open items: Month summary and Site detail do not show the late count.
+- Edit times uses the saved shift of the record for the limits and billing. Records with no saved shift use the old nearest-shift rule.
+- Open items: "Usual shift for guards" is on in the local demo database.
+
 ## 2026-11-29 · Day and night shift separation (#48) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-separation
 - Request: Separate the guards and the records by shift on Attendance, Reports and Site detail. Add an optional usual shift for each guard and a company setting for it (issue #48).
 - Changed (backend): `backend/demo_db.py` (stable shift IDs, `active` flag, side table `demo_attendance_shifts` for the shift copy, `default_shift_id` on guards, `usual_shift_enabled` on companies, backfill). A side table, not new columns, so old positional inserts keep working.

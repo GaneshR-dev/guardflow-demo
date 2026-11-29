@@ -9,7 +9,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { shortLoc } from '@/lib/format';
 import { useAttendanceRules } from '@/lib/rules';
-import { shiftName, shiftTimes } from '@/lib/shift';
+import { shiftName, shiftTimes, withNames } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import type { AddGuardAnswer, Employee, Location, Shift } from '@/types/api';
 import { useSingleSubmit } from '@/lib/useSingleSubmit';
@@ -65,10 +65,13 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
   // of the rule hides the field; the guard then keeps the usual shift that the server has.
   const rules = useAttendanceRules();
   const siteShifts = (site ? site.shifts : sites.find((l) => l.id === values.site)?.shifts) || [];
-  const shiftChoices = siteShifts
-    .filter((x): x is Shift & { id: string } => !!x.id)
+  const shiftChoices = withNames(siteShifts)
+    .filter((x): x is Shift & { id: string; name: string } => !!x.id)
     .sort((a, b) => a.shift_start.localeCompare(b.shift_start));
   const askShift = !!rules.data?.usual_shift_enabled && shiftChoices.length > 0;
+  // Rule off (loaded) and the site has shifts: tell the admin where to turn it on (#54). Plain
+  // text, not a link, so the typed values stay. A failed load shows no hint.
+  const shiftHint = rules.data?.usual_shift_enabled === false && shiftChoices.length > 0;
 
   const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
@@ -159,6 +162,11 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
             )}
           </div>
         )}
+        {shiftHint && (
+          <p className="text-[13px] text-muted-foreground">
+            {'To choose a usual shift, turn on "Usual shift for guards" in Settings › Attendance rules.'}
+          </p>
+        )}
         {askShift && (
           <div role="group" aria-labelledby="ag-shift-label" className="flex flex-col gap-1.5">
             <span id="ag-shift-label" className="text-sm font-medium">
@@ -174,7 +182,7 @@ function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved
                 ...shiftChoices.map((x) => ({
                   id: x.id,
                   name: shiftName(x),
-                  times: x.label?.trim() ? shiftTimes(x) : '',
+                  times: shiftTimes(x),
                 })),
                 { id: 'none', name: 'No fixed shift', times: '' },
               ].map((o) => (

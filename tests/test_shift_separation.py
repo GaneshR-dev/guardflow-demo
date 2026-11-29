@@ -20,7 +20,7 @@ import demo_app
 import pytest
 from demo_app import app, engine
 from demo_db import LOCAL_TZ
-from demo_shifts import EARLY_CHECKIN_MINUTES, pick_shift, shift_name
+from demo_shifts import DEFAULT_CHECKIN_BUFFER_MINUTES, pick_shift, shift_name
 from fastapi.testclient import TestClient
 from openpyxl import load_workbook
 from sqlalchemy import create_engine, text
@@ -50,8 +50,8 @@ DAY_SHIFT = {"id": "d", "shift_start": "08:00", "shift_end": "20:00"}
 NIGHT_SHIFT = {"id": "n", "shift_start": "20:00", "shift_end": "08:00"}
 
 
-def test_early_check_in_limit_is_one_named_constant():
-    assert EARLY_CHECKIN_MINUTES == 60
+def test_default_check_in_buffer_is_one_named_constant():
+    assert DEFAULT_CHECKIN_BUFFER_MINUTES == 60
 
 
 def test_pick_shift_without_shifts_gives_none():
@@ -89,7 +89,8 @@ def test_pick_shift_early_limit_and_outside_all_windows():
 
 def test_shift_name_for_excel():
     assert shift_name("Night", "20:00", "08:00") == "Night"
-    assert shift_name(None, "20:00", "08:00") == "8:00 pm – 8:00 am"
+    # No label: the suggested name from the start time (issue #52), not the times.
+    assert shift_name(None, "20:00", "08:00") == "Night shift"
     assert shift_name(None, None, None) == ""
 
 
@@ -325,6 +326,7 @@ def test_reports_split_the_day_by_shift(site, usual_shift_on, monkeypatch):
             "records": 1,
             "completed": 0,
             "checked_in": 1,
+            "late": 0,
             "not_in": 1,
             "expected": 2,
         },
@@ -336,6 +338,7 @@ def test_reports_split_the_day_by_shift(site, usual_shift_on, monkeypatch):
             "records": 1,
             "completed": 1,
             "checked_in": 0,
+            "late": 0,
             "not_in": 0,
             "expected": 1,
         },
@@ -347,6 +350,7 @@ def test_reports_split_the_day_by_shift(site, usual_shift_on, monkeypatch):
             "records": 1,
             "completed": 1,
             "checked_in": 0,
+            "late": 0,
             "not_in": 0,
             "expected": None,
         },
@@ -367,17 +371,17 @@ def test_reports_split_the_day_by_shift(site, usual_shift_on, monkeypatch):
         f"/api/reports/export.csv?month={MONTH}&day={DAY}&location_id={site['id']}", headers=headers
     ).text
     csv_rows = list(csv.DictReader(io.StringIO(csv_text)))
-    assert list(csv_rows[0])[-1] == "shift"
+    assert list(csv_rows[0])[8:] == ["shift", "billed_check_in", "billed_check_out", "arrival"]
     assert sorted(r["shift"] for r in csv_rows) == ["", "Day", "Night"]
 
     xlsx = client.get(f"/api/reports/export.xlsx?month={MONTH}&day={DAY}&location_id={site['id']}", headers=headers)
     sheet = load_workbook(BytesIO(xlsx.content))["Attendance"]
     header = [c.value for c in sheet[1]]
     assert header[header.index("Location") + 1] == "Shift"
-    assert sorted((r[6] or "") for r in sheet.iter_rows(min_row=2, values_only=True)) == ["", "Day", "Night"]
+    assert sorted((r[9] or "") for r in sheet.iter_rows(min_row=2, values_only=True)) == ["", "Day", "Night"]
 
 
-def test_excel_shift_column_uses_the_times_without_a_label():
+def test_excel_shift_column_uses_the_suggested_name_without_a_label():
     from zoneinfo import ZoneInfo
 
     from demo_reports import attendance_workbook
@@ -394,7 +398,7 @@ def test_excel_shift_column_uses_the_times_without_a_label():
         "source": "fixture",
     }
     sheet = load_workbook(BytesIO(attendance_workbook([row], ZoneInfo("Asia/Kolkata"), "2026-03"))).active
-    assert sheet["G1"].value == "Shift" and sheet["G2"].value == "8:00 pm – 8:00 am"
+    assert sheet["J1"].value == "Shift" and sheet["J2"].value == "Night shift"
 
 
 # ---- Stable shift IDs ----
@@ -418,7 +422,13 @@ def test_shift_save_keeps_ids_and_retires_linked_shifts(site, monkeypatch):
     )
     assert saved.status_code == 200, saved.text
     shifts = saved.json()["shifts"]
-    assert shifts[0] == {"id": site["day"]["id"], "label": "Morning", "shift_start": "07:00", "shift_end": "15:00"}
+    assert shifts[0] == {
+        "id": site["day"]["id"],
+        "label": "Morning",
+        "shift_start": "07:00",
+        "shift_end": "15:00",
+        "name": "Morning",
+    }
     assert shifts[1]["id"] not in (site["day"]["id"], site["night"]["id"]) and shifts[1]["label"] == "Evening"
     listed = next(loc for loc in client.get("/api/locations", headers=headers).json() if loc["id"] == site["id"])
     assert listed["shifts"] == shifts
@@ -518,11 +528,11 @@ def test_attendance_rules_read_and_change():
     admin, supervisor = auth(), auth("supervisor.demo")
     url = "/api/settings/attendance-rules"
     start = client.get(url, headers=admin).json()["usual_shift_enabled"]
-    assert client.get(url, headers=supervisor).json() == {"usual_shift_enabled": start}
+    assert client.get(url, headers=supervisor).json()["usual_shift_enabled"] == start
     try:
         changed = client.patch(url, headers=admin, json={"usual_shift_enabled": not start})
-        assert changed.status_code == 200 and changed.json() == {"usual_shift_enabled": not start}
-        assert client.get(url, headers=supervisor).json() == {"usual_shift_enabled": not start}
+        assert changed.status_code == 200 and changed.json()["usual_shift_enabled"] == (not start)
+        assert client.get(url, headers=supervisor).json()["usual_shift_enabled"] == (not start)
         audit = client.get("/api/audit?limit=5", headers=admin).json()["rows"]
         entry = next(r for r in audit if r["action"] == "settings.attendance_rules")
         assert entry["details"]["usual_shift_enabled"] == {"before": start, "after": not start}

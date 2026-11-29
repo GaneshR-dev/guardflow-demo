@@ -6,9 +6,10 @@ import { ScreenError } from '@/components/ScreenError';
 import { Switch } from '@/components/ui/switch';
 import { Page } from '@/layout/AppShell';
 import { api, friendlyError, isApiError } from '@/lib/api';
-import { useAttendanceRules } from '@/lib/rules';
+import { checkinBuffer, checkoutBuffer, useAttendanceRules } from '@/lib/rules';
 import { toast } from '@/lib/toast';
 import type { AttendanceRules as Rules } from '@/types/api';
+import { BufferChoice } from './BufferChoice';
 
 // The attendance rules of the company. An admin changes them; each change saves at once.
 // A supervisor sees the values but cannot change them.
@@ -16,18 +17,20 @@ export function AttendanceRules() {
   const admin = uiRole(useSession()) === 'admin';
   const queryClient = useQueryClient();
   const rules = useAttendanceRules();
+  // Each change sends only the changed rule.
   const save = useMutation({
-    mutationFn: (usual_shift_enabled: boolean) =>
+    mutationFn: (change: Partial<Rules>) =>
       api<Rules>('/api/settings/attendance-rules', {
         method: 'PATCH',
-        body: JSON.stringify({ usual_shift_enabled }),
+        body: JSON.stringify(change),
       }),
-    onSuccess: (r, on) => {
-      queryClient.setQueryData<Rules>(['attendance-rules'], {
+    onSuccess: (r, change) => {
+      queryClient.setQueryData<Rules>(['attendance-rules'], (old) => ({
+        ...(old as Rules),
+        ...change,
         ...r,
-        usual_shift_enabled: r?.usual_shift_enabled ?? on,
-      });
-      // The Attendance lists and the site reports use the rule.
+      }));
+      // The Attendance lists and the site reports use the rules.
       queryClient.invalidateQueries({ queryKey: ['attendance'] });
       queryClient.invalidateQueries({ queryKey: ['report-month'] });
       toast('Saved');
@@ -39,9 +42,12 @@ export function AttendanceRules() {
   else if (!rules.data)
     body = <ScreenError error={rules.error} plain what="the attendance rules" onRetry={() => rules.refetch()} />;
   else {
-    // While a save runs, the switch shows the new value.
-    const on = save.isPending ? !!save.variables : rules.data.usual_shift_enabled;
+    // While a save runs, the controls show the new value.
+    const shown: Rules = { ...rules.data, ...(save.isPending ? save.variables : {}) };
+    const on = shown.usual_shift_enabled;
     const error = save.error && friendlyError(isApiError(save.error) ? save.error.status : 0, save.error.message);
+    // The error shows under the rule that failed.
+    const errorFor = (rule: keyof Rules) => (error && save.variables && rule in save.variables ? error : null);
     body = (
       <>
         <p className="text-sm text-muted-foreground">
@@ -64,11 +70,34 @@ export function AttendanceRules() {
               checked={on}
               disabled={!admin || save.isPending}
               aria-describedby="ar-usual-shift-text"
-              onCheckedChange={(v) => save.mutate(v)}
+              onCheckedChange={(v) => save.mutate({ usual_shift_enabled: v })}
             />
           </label>
         </div>
-        <ErrorBanner message={error} />
+        <ErrorBanner message={errorFor('usual_shift_enabled')} />
+        <h2 className="mt-6 mb-2.5 text-base font-bold">Buffer time</h2>
+        <div className="divide-y rounded-2xl border bg-card">
+          <BufferChoice
+            title="Check-in buffer"
+            text="A late check-in up to this time is on time."
+            helper="Minutes. Most is 60."
+            value={checkinBuffer(shown)}
+            readOnly={!admin}
+            busy={save.isPending}
+            error={errorFor('checkin_buffer_minutes')}
+            onChange={(m) => save.mutate({ checkin_buffer_minutes: m })}
+          />
+          <BufferChoice
+            title="Check-out buffer"
+            text="A check-out up to this time after the shift end is allowed."
+            helper="Minutes. Off: no check-out after the shift end."
+            value={checkoutBuffer(shown)}
+            readOnly={!admin}
+            busy={save.isPending}
+            error={errorFor('checkout_buffer_minutes')}
+            onChange={(m) => save.mutate({ checkout_buffer_minutes: m })}
+          />
+        </div>
       </>
     );
   }

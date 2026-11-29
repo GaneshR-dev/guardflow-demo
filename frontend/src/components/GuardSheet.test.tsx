@@ -58,6 +58,12 @@ function show(props: Partial<Parameters<typeof GuardSheet>[0]> = {}) {
   );
   return onSaved;
 }
+const HINT = 'To choose a usual shift, turn on "Usual shift for guards" in Settings › Attendance rules.';
+const rulesOff = () => {
+  routes['GET /api/settings/attendance-rules'] = { status: 200, body: { usual_shift_enabled: false } };
+};
+const rulesLoaded = () =>
+  waitFor(() => expect(fetchMock.mock.calls.some(([u]) => String(u).includes('attendance-rules'))).toBe(true));
 const shiftGroup = () => screen.findByRole('radiogroup', { name: 'Usual shift (optional)' });
 
 describe('GuardSheet usual shift', () => {
@@ -71,11 +77,11 @@ describe('GuardSheet usual shift', () => {
         .map((r) => r.closest('label')!.textContent),
     ).toEqual([
       'Morning shift6:00 am – 2:00 pm',
-      '2:00 pm – 10:00 pm',
+      'Afternoon shift2:00 pm – 10:00 pm',
       'Night shift10:00 pm – 6:00 am',
       'No fixed shift',
     ]);
-    expect(within(group).getByRole('radio', { name: /^2:00 pm/ })).toBeChecked();
+    expect(within(group).getByRole('radio', { name: /^Afternoon shift/ })).toBeChecked();
     expect(screen.getByText('The guard can still check in to any shift.')).toBeInTheDocument();
     await userEvent.click(within(group).getByRole('radio', { name: /Night shift/ }));
     await userEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -95,11 +101,61 @@ describe('GuardSheet usual shift', () => {
     expect(within(await shiftGroup()).getByRole('radio', { name: 'No fixed shift' })).toBeChecked();
   });
 
-  test('the field hides when the usual shift rule is off', async () => {
-    routes['GET /api/settings/attendance-rules'] = { status: 200, body: { usual_shift_enabled: false } };
+  test('rule off and the site has shifts: the hint shows, no field', async () => {
+    rulesOff();
+    show({ defaultSite: 'loc-kor' });
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+  });
+
+  test('the hint is plain text, not a link', async () => {
+    rulesOff();
+    show({ defaultSite: 'loc-kor' });
+    const hint = await screen.findByText(HINT);
+    expect(hint.closest('a')).toBeNull();
+    expect(hint.querySelector('a, button')).toBeNull();
+    expect(screen.queryByRole('link')).not.toBeInTheDocument();
+  });
+
+  test('rule on: the field shows with "No fixed shift" chosen, no hint', async () => {
+    show({ defaultSite: 'loc-kor' });
+    const group = await shiftGroup();
+    expect(within(group).getByRole('radio', { name: 'No fixed shift' })).toBeChecked();
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+  });
+
+  test('a site with no shifts: no field and no hint, with the rule on or off', async () => {
+    rulesOff();
+    show({ defaultSite: 'loc-hsr' });
+    await rulesLoaded();
+    await screen.findByLabelText('Site');
+    await waitFor(() => expect(screen.queryByText(HINT)).not.toBeInTheDocument());
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    // A site with shifts shows the hint, so the test above does not pass only by timing.
+    await userEvent.selectOptions(screen.getByLabelText('Site'), 'loc-kor');
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
+  });
+
+  test('the rules do not load: no field, no hint, and no default_shift_id is sent', async () => {
+    routes['GET /api/settings/attendance-rules'] = { status: 500, body: { detail: 'Server error' } };
+    routes['POST /api/employees'] = { status: 200, body: { id: 'EMP2000' } };
+    const onSaved = show({ defaultSite: 'loc-kor' });
+    await rulesLoaded();
+    await userEvent.type(screen.getByLabelText('Name'), 'Asha R');
+    await userEvent.type(screen.getByLabelText('Phone'), '9845000002');
+    expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
+    expect(screen.queryByText(HINT)).not.toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: 'Add guard' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalled());
+    expect(body('POST /api/employees')).toMatchObject({ name: 'Asha R', location_id: 'loc-kor' });
+    expect(body('POST /api/employees')).not.toHaveProperty('default_shift_id');
+  });
+
+  test('edit with the rule off: the hint shows and no default_shift_id is sent', async () => {
+    rulesOff();
     routes['PATCH /api/employees/EMP1054'] = { status: 200, body: { id: 'EMP1054' } };
     const onSaved = show({ guard: KIRAN });
-    await waitFor(() => expect(fetchMock).toHaveBeenCalled());
+    expect(await screen.findByText(HINT)).toBeInTheDocument();
     expect(screen.queryByRole('radiogroup')).not.toBeInTheDocument();
     await userEvent.clear(screen.getByLabelText('Phone'));
     await userEvent.type(screen.getByLabelText('Phone'), '9845000001');

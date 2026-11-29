@@ -107,7 +107,7 @@ def parallel_cross_site_block_and_confirmed_second_shift(employee):
     )
     assert response.status_code == 200
     sheet = load_workbook(BytesIO(response.content))["Attendance"]
-    exported = [r for r in sheet.iter_rows(min_row=2, values_only=True) if r[3] == employee]
+    exported = [r for r in sheet.iter_rows(min_row=2, values_only=True) if r[6] == employee]
     assert len(exported) == 3
     assert sum(r[2] is not None for r in exported) == 2
 

@@ -47,7 +47,21 @@ from demo_security import (
     utcnow,
 )
 from demo_seed import retire_legacy_demo_account, seed_access, seed_demo
-from demo_shifts import as_local, clock, instance_start, nearest_shift, pick_shift, shift_name
+from demo_shifts import (
+    BUFFER_CHOICES,
+    MAX_SHIFT_LABEL,
+    arrival,
+    as_local,
+    billed_check_out,
+    clean_label,
+    clock,
+    instance_of,
+    instance_start,
+    nearest_shift,
+    pick_shift,
+    shift_name,
+    with_names,
+)
 
 setup_logging()
 init_db()
@@ -203,11 +217,20 @@ def _unique_windows(shifts: list[ShiftBody]) -> list[ShiftBody]:
 
 
 class ShiftBody(BaseModel):
-    # One branch shift window. Both times are required; an optional label ("Morning")
+    # One branch shift window. Both times are required; an optional label ("Morning shift")
     # is display-only. Overnight windows (end before start) are allowed and display-only.
-    label: str | None = Field(default=None, min_length=1, max_length=40)
+    # The label is trimmed; an empty label is no label (the app shows the suggested name).
+    label: str | None = Field(default=None, max_length=200)
     shift_start: str = Field(pattern=SHIFT_PATTERN)
     shift_end: str = Field(pattern=SHIFT_PATTERN)
+
+    @field_validator("label")
+    @classmethod
+    def _clean_label(cls, value):
+        value = clean_label(value)
+        if value is not None and len(value) > MAX_SHIFT_LABEL:
+            raise ValueError(f"Use {MAX_SHIFT_LABEL} characters or fewer for the shift name")
+        return value
 
     @model_validator(mode="after")
     def _nonzero_window(self):
@@ -275,7 +298,23 @@ class LocationShiftsBody(BaseModel):
 
 
 class AttendanceRulesBody(BaseModel):
-    usual_shift_enabled: StrictBool
+    # Each rule is optional; a body must change at least one. Buffers are whole minutes.
+    usual_shift_enabled: StrictBool | None = None
+    checkin_buffer_minutes: int | None = Field(default=None, strict=True)
+    checkout_buffer_minutes: int | None = Field(default=None, strict=True)
+
+    @field_validator("checkin_buffer_minutes", "checkout_buffer_minutes")
+    @classmethod
+    def _buffer_choice(cls, value):
+        if value is not None and value not in BUFFER_CHOICES:
+            raise ValueError("Choose 0, 15, 30, 45 or 60 minutes")
+        return value
+
+    @model_validator(mode="after")
+    def _one_rule(self):
+        if not self.model_dump(exclude_none=True):
+            raise ValueError("Send at least one rule")
+        return self
 
 
 class AccessBody(BaseModel):
@@ -487,21 +526,30 @@ def attach_shifts(c, rows: list[dict]) -> list[dict]:
         shifts.setdefault(s["location_id"], []).append(
             {"id": s["id"], "label": s["label"], "shift_start": s["shift_start"], "shift_end": s["shift_end"]}
         )
-    return [{**r, "shifts": shifts.get(r["id"], [])} for r in rows]
+    return [{**r, "shifts": with_names(shifts.get(r["id"], []))} for r in rows]
 
 
 def active_shifts(c, location_id: str) -> list[dict]:
-    """The active shifts of one site, in position order: id, label, shift_start, shift_end."""
-    return [
-        dict(r)
-        for r in c.execute(
-            text(
-                "SELECT id,label,shift_start,shift_end FROM demo_location_shifts "
-                "WHERE location_id=:id AND active=1 ORDER BY position"
-            ),
-            {"id": location_id},
-        ).mappings()
-    ]
+    """The active shifts of one site, in position order: id, label, shift_start, shift_end, name."""
+    return with_names(
+        [
+            dict(r)
+            for r in c.execute(
+                text(
+                    "SELECT id,label,shift_start,shift_end FROM demo_location_shifts "
+                    "WHERE location_id=:id AND active=1 ORDER BY position"
+                ),
+                {"id": location_id},
+            ).mappings()
+        ]
+    )
+
+
+def fill_record_shift_label(row: dict) -> dict:
+    """A record's shift copy with no label (an old record) gets the suggested name of its start time."""
+    if row.get("shift_id"):
+        row["shift_label"] = shift_name(row.get("shift_label"), row.get("shift_start"))
+    return row
 
 
 SHIFT_NOT_AT_SITE = "This shift is not at this site."
@@ -531,10 +579,66 @@ def usual_shift_enabled(c, company_id: str) -> bool:
     )
 
 
+def attendance_rules_of(c, company_id: str) -> dict:
+    """The attendance rules of one company: usual shift and the two buffers (minutes)."""
+    row = (
+        c.execute(
+            text(
+                "SELECT usual_shift_enabled,checkin_buffer_minutes,checkout_buffer_minutes "
+                "FROM demo_companies WHERE id=:id"
+            ),
+            {"id": company_id},
+        )
+        .mappings()
+        .first()
+    )
+    if not row:
+        return {"usual_shift_enabled": False, "checkin_buffer_minutes": 60, "checkout_buffer_minutes": 0}
+    return {
+        "usual_shift_enabled": bool(row["usual_shift_enabled"]),
+        "checkin_buffer_minutes": int(row["checkin_buffer_minutes"]),
+        "checkout_buffer_minutes": int(row["checkout_buffer_minutes"]),
+    }
+
+
+def utc_iso(value: datetime) -> str:
+    """A time in the stored format of check_in and check_out (UTC ISO)."""
+    return value.astimezone(timezone.utc).isoformat()
+
+
+def billing_of(shift_start: str, shift_end: str, check_in: str, check_out: str | None, buffer_minutes: int) -> dict:
+    """Arrival and billed times of one record with a shift, from its stored times."""
+    at = as_local(check_in, LOCAL_TZ)
+    start, end = instance_of(shift_start, shift_end, at, buffer_minutes)
+    return billing_in_instance(start, end, check_in, check_out, buffer_minutes)
+
+
+def billing_in_instance(start: datetime, end: datetime, check_in: str, check_out: str | None, buffer_minutes: int):
+    """Arrival and billed times of one record for a known shift instance."""
+    at = as_local(check_in, LOCAL_TZ)
+    state, billed_in = arrival(start, end, at, buffer_minutes)
+    billed_out = billed_check_out(end, as_local(check_out, LOCAL_TZ)) if check_out else None
+    return {
+        "arrival": state,
+        "billed_check_in": check_in if billed_in == at else utc_iso(billed_in),
+        "billed_check_out": None if billed_out is None else utc_iso(billed_out),
+    }
+
+
 # The shift copy of an attendance record lives in a side table (see demo_db._ensure_shift_links).
 SHIFT_JOIN = " LEFT JOIN demo_attendance_shifts sh ON sh.attendance_id=a.id "
-SHIFT_COLUMNS = "sh.shift_id,sh.shift_label,sh.shift_start,sh.shift_end"
-NO_SHIFT = {"shift_id": None, "shift_label": None, "shift_start": None, "shift_end": None}
+SHIFT_COLUMNS = (
+    "sh.shift_id,sh.shift_label,sh.shift_start,sh.shift_end,sh.arrival,sh.billed_check_in,sh.billed_check_out"
+)
+NO_SHIFT = {
+    "shift_id": None,
+    "shift_label": None,
+    "shift_start": None,
+    "shift_end": None,
+    "arrival": None,
+    "billed_check_in": None,
+    "billed_check_out": None,
+}
 
 
 def location_rows(user):
@@ -1159,7 +1263,7 @@ def attendance(
     sql += " ORDER BY e.name,a.check_in,a.id"
     with engine.connect() as c:
         require_location_access(c, user, location_id)
-        rows = [dict(r) for r in c.execute(text(sql), params).mappings()]
+        rows = [fill_record_shift_label(dict(r)) for r in c.execute(text(sql), params).mappings()]
         # Employees working an ad-hoc shift here whose home site is elsewhere (or unset)
         # would otherwise be invisible on this location's list.
         adhoc_sql = (
@@ -1182,7 +1286,10 @@ def attendance(
             adhoc_sql += " AND a.status=:status"
             adhoc_params["status"] = status
         adhoc_sql += " ORDER BY e.name,a.check_in,a.id"
-        rows += [dict(r) | {"adhoc": True} for r in c.execute(text(adhoc_sql), adhoc_params).mappings()]
+        rows += [
+            fill_record_shift_label(dict(r)) | {"adhoc": True}
+            for r in c.execute(text(adhoc_sql), adhoc_params).mappings()
+        ]
         summary = attendance_summary(c, location_id, parsed_day)
         stale_open = []
         if parsed_day == local_today():
@@ -1199,14 +1306,14 @@ def attendance(
                 ).mappings()
             ]
         shifts = active_shifts(c, location_id)
-        usual = usual_shift_enabled(c, user["company_id"])
+        rules = attendance_rules_of(c, user["company_id"])
     return {
         "day": selected_day,
         "summary": summary,
         "rows": rows,
         "stale_open": stale_open,
         "shifts": shifts,
-        "usual_shift_enabled": usual,
+        **rules,
     }
 
 
@@ -1258,8 +1365,10 @@ def check_in(body: CheckBody, user=Depends(current_user)):
                 409, f"Still checked in from {open_row['day']}. Record that check-out first, then check in again."
             )
         # The running shift of the site. A site with no shifts records no shift, as before.
-        usual = emp["default_shift_id"] if usual_shift_enabled(c, user["company_id"]) else None
-        picked = pick_shift(active_shifts(c, body.location_id), now.astimezone(LOCAL_TZ), usual)
+        rules = attendance_rules_of(c, user["company_id"])
+        usual = emp["default_shift_id"] if rules["usual_shift_enabled"] else None
+        buffer_in = rules["checkin_buffer_minutes"]
+        picked = pick_shift(active_shifts(c, body.location_id), now.astimezone(LOCAL_TZ), usual, buffer_in)
         shift = picked[0] if picked else None
         if picked and same_shift_instance(c, body.employee_id, shift["id"], picked[1]):
             raise HTTPException(409, "Already checked in to this shift today.")
@@ -1310,24 +1419,36 @@ def check_in(body: CheckBody, user=Depends(current_user)):
                 },
             )
         c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": record_id})
+        billing = {"arrival": None, "billed_check_in": None}
         if shift:
-            # A copy of the name and times: an admin edit of the shift later does not change this record.
+            # Arrival and billed check-in use the buffer of this moment, so a later setting
+            # change does not change this record.
+            state, billed_in = arrival(picked[1], picked[2], now.astimezone(LOCAL_TZ), buffer_in)
+            billing = {
+                "arrival": state,
+                "billed_check_in": stamp if state != "on_time" else utc_iso(billed_in),
+            }
+            # A copy of the display name and times: an admin edit of the shift later does not change this record.
             c.execute(
                 text(
-                    "INSERT INTO demo_attendance_shifts (attendance_id,shift_id,shift_label,shift_start,shift_end) "
-                    "VALUES (:id,:shift,:label,:start,:end)"
+                    "INSERT INTO demo_attendance_shifts "
+                    "(attendance_id,shift_id,shift_label,shift_start,shift_end,arrival,billed_check_in) "
+                    "VALUES (:id,:shift,:label,:start,:end,:arrival,:billed_in)"
                 ),
                 {
                     "id": record_id,
                     "shift": shift["id"],
-                    "label": shift["label"],
+                    "label": shift["name"],
                     "start": shift["shift_start"],
                     "end": shift["shift_end"],
+                    "arrival": billing["arrival"],
+                    "billed_in": billing["billed_check_in"],
                 },
             )
         details = body.model_dump()
         details["prior_shifts"] = prior_shifts
         details["shift_id"] = shift["id"] if shift else None
+        details["arrival"] = billing["arrival"]
         if adhoc:
             details["adhoc"] = True
             details["home_location_id"] = emp["location_id"]
@@ -1338,6 +1459,7 @@ def check_in(body: CheckBody, user=Depends(current_user)):
             "status": "checked_in",
             "check_in": stamp,
             "shift": shift,
+            **billing,
         }
         if adhoc:
             result["adhoc"] = True
@@ -1362,8 +1484,10 @@ def check_out(body: CheckBody, user=Depends(current_user)):
         row = (
             c.execute(
                 text(
-                    "SELECT a.*,e.name FROM demo_attendance a JOIN demo_employees e ON e.id=a.employee_id "
-                    "WHERE a.employee_id=:employee AND a.location_id=:location AND a.status='checked_in' "
+                    "SELECT a.*,e.name,sh.shift_start sh_start,sh.shift_end sh_end,sh.billed_check_in sh_billed_in "
+                    "FROM demo_attendance a JOIN demo_employees e ON e.id=a.employee_id"
+                    + SHIFT_JOIN
+                    + "WHERE a.employee_id=:employee AND a.location_id=:location AND a.status='checked_in' "
                     "ORDER BY a.day DESC,a.check_in DESC"
                 ),
                 {"employee": body.employee_id, "location": body.location_id},
@@ -1379,8 +1503,32 @@ def check_out(body: CheckBody, user=Depends(current_user)):
             text("UPDATE demo_attendance SET status='completed',check_out=:stamp,source=:source WHERE id=:id"),
             {"stamp": stamp, "source": source, "id": row["id"]},
         )
+        billed_out = None
+        # Only records made with the buffer rules (billed check-in known) get a billed check-out.
+        # A live check-out is never blocked: the bill is capped at the shift end instead.
+        if row["sh_billed_in"] and row["check_in"]:
+            try:
+                billed_out = billing_of(
+                    row["sh_start"],
+                    row["sh_end"],
+                    row["check_in"],
+                    stamp,
+                    attendance_rules_of(c, user["company_id"])["checkin_buffer_minutes"],
+                )["billed_check_out"]
+            except (ValueError, TypeError):
+                billed_out = None  # an unreadable stored time gets no billed check-out
+            c.execute(
+                text("UPDATE demo_attendance_shifts SET billed_check_out=:out WHERE attendance_id=:id"),
+                {"out": billed_out, "id": row["id"]},
+            )
         audit(c, user, "attendance.checkout", {**body.model_dump(), "record_day": row["day"], "late_checkout": late})
-        result = {"employee_id": body.employee_id, "name": row["name"], "status": "completed", "check_out": stamp}
+        result = {
+            "employee_id": body.employee_id,
+            "name": row["name"],
+            "status": "completed",
+            "check_out": stamp,
+            "billed_check_out": billed_out,
+        }
         if late:
             result["record_day"] = row["day"]
             result["note"] = f"Closed the check-in left open since {row['day']}. Check the hours in the report."
@@ -1494,15 +1642,7 @@ def edit_attendance_times(body: AttendanceTimeBody, user=Depends(current_user)):
         ).first():
             raise HTTPException(404, "Employee not found")
         require_location_access(c, user, body.location_id)
-        # An edit cannot go past the end of the site's shift (the owner's rule). Sites with no shift
-        # have no limit.
-        window = shift_window(location_shift_rows(c, body.location_id), parsed_day, body.check_in)
-        if window:
-            shift_end = window[1]
-            if datetime.fromisoformat(check_in) >= shift_end:
-                raise HTTPException(400, f"Check-in is after the shift end ({fmt_clock(shift_end)}). Check the time.")
-            if check_out and datetime.fromisoformat(check_out) > shift_end:
-                raise HTTPException(400, f"Check-out must be at or before the shift end ({fmt_clock(shift_end)}).")
+        rules = attendance_rules_of(c, user["company_id"])
         params = {"employee": body.employee_id, "day": parsed_day.isoformat(), "location": body.location_id}
         sql = "SELECT * FROM demo_attendance WHERE employee_id=:employee AND day=:day AND location_id=:location"
         if body.record_id:
@@ -1514,6 +1654,43 @@ def edit_attendance_times(body: AttendanceTimeBody, user=Depends(current_user)):
         if len(rows) != 1:
             raise HTTPException(409, "This employee has multiple shifts. Select the shift to edit.")
         row = rows[0]
+        buffer_in = rules["checkin_buffer_minutes"]
+        snapshot = (
+            c.execute(
+                text("SELECT shift_start,shift_end FROM demo_attendance_shifts WHERE attendance_id=:id"),
+                {"id": row["id"]},
+            )
+            .mappings()
+            .first()
+        )
+        # The shift instance of this record: its saved shift copy, around its stored check-in
+        # (the edited check-in when none is stored). Records with no shift copy use the nearest
+        # site shift (shift_window). Sites with no shift have no limit and no billing.
+        window = None
+        if snapshot:
+            try:
+                anchor = as_local(row["check_in"] or check_in, LOCAL_TZ)
+                window = instance_of(snapshot["shift_start"], snapshot["shift_end"], anchor, buffer_in)
+            except (ValueError, TypeError, AttributeError):
+                snapshot = None  # an unreadable saved shift: use the site rule, store NULL billing
+        if not window:
+            window = shift_window(location_shift_rows(c, body.location_id), parsed_day, body.check_in)
+        # An edit cannot put the check-in after the shift end, or the check-out after the
+        # shift end plus the company check-out buffer (the owner's rule).
+        if window:
+            shift_end = window[1]
+            if datetime.fromisoformat(check_in) >= shift_end:
+                raise HTTPException(400, f"Check-in is after the shift end ({fmt_clock(shift_end)}). Check the time.")
+            buffer_out = rules["checkout_buffer_minutes"]
+            out_limit = shift_end + timedelta(minutes=buffer_out)
+            if check_out and datetime.fromisoformat(check_out) > out_limit:
+                if buffer_out:
+                    raise HTTPException(
+                        400,
+                        f"Check-out must be at or before {fmt_clock(out_limit)} "
+                        f"({buffer_out} minutes after the shift end).",
+                    )
+                raise HTTPException(400, f"Check-out must be at or before the shift end ({fmt_clock(shift_end)}).")
         status = "completed" if check_out else "checked_in"
         if (
             status == "checked_in"
@@ -1533,6 +1710,24 @@ def edit_attendance_times(body: AttendanceTimeBody, user=Depends(current_user)):
             ),
             {"status": status, "cin": check_in, "cout": check_out, "id": row["id"]},
         )
+        # Work out the arrival and the billed times again from the edited times (current buffer),
+        # in the shift instance of the record.
+        billing = {"arrival": None, "billed_check_in": None, "billed_check_out": None}
+        has_copy = (
+            c.execute(text("SELECT 1 FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": row["id"]}).first()
+            is not None
+        )
+        if has_copy:
+            if snapshot and window:
+                billing = billing_in_instance(window[0], window[1], check_in, check_out, buffer_in)
+            # else: an unreadable saved shift gets NULL billing; the time edit itself is saved
+            c.execute(
+                text(
+                    "UPDATE demo_attendance_shifts SET arrival=:arrival,billed_check_in=:billed_check_in,"
+                    "billed_check_out=:billed_check_out WHERE attendance_id=:id"
+                ),
+                {**billing, "id": row["id"]},
+            )
         audit(
             c,
             user,
@@ -1555,6 +1750,7 @@ def edit_attendance_times(body: AttendanceTimeBody, user=Depends(current_user)):
         "long_shift": long_shift,
         "check_in": check_in,
         "check_out": check_out,
+        **billing,
     }
 
 
@@ -1700,7 +1896,7 @@ def monthly_report(
             sql += " AND a.location_id=:location"
             params["location"] = location_id
         sql += " ORDER BY a.day DESC,l.name,e.name LIMIT 500"
-        rows = [dict(r) for r in c.execute(text(sql), params).mappings()]
+        rows = [fill_record_shift_label(dict(r)) for r in c.execute(text(sql), params).mappings()]
         # Only the Day report (day=today) lists unrecorded employees. A whole-month list
         # stays a list of stored attendance history.
         if day and includes_today(month, day):
@@ -1749,6 +1945,8 @@ def month_history(months: int = Query(6, ge=1, le=12), user=Depends(current_user
 
 def _tally(bucket: dict, row: dict) -> None:
     bucket["records"] += 1
+    if row.get("arrival") == "late":
+        bucket["late"] += 1
     bucket[row["status"]] = bucket.get(row["status"], 0) + 1
     hours = worked_hours(row.get("check_in"), row.get("check_out"))
     if hours:
@@ -1756,7 +1954,7 @@ def _tally(bucket: dict, row: dict) -> None:
 
 
 def _new_bucket(**extra) -> dict:
-    return {"records": 0, "completed": 0, "checked_in": 0, "not_in": 0, "_hours": [], **extra}
+    return {"records": 0, "completed": 0, "checked_in": 0, "not_in": 0, "late": 0, "_hours": [], **extra}
 
 
 def _finish(bucket: dict) -> dict:
@@ -1858,12 +2056,13 @@ def day_shift_entries(groups: dict, site_shifts: list[dict], expected: dict | No
         entries.append(
             {
                 "shift_id": shift_id,
-                "label": first.get("shift_label") if shift_id else None,
+                "label": shift_name(first.get("shift_label"), first.get("shift_start")) if shift_id else None,
                 "shift_start": first.get("shift_start") if shift_id else None,
                 "shift_end": first.get("shift_end") if shift_id else None,
                 "records": len(records),
                 "completed": sum(r["status"] == "completed" for r in records),
                 "checked_in": sum(r["status"] == "checked_in" for r in records),
+                "late": sum(r.get("arrival") == "late" for r in records),
                 "not_in": len(usual - came) if usual is not None else 0,
                 "expected": len(usual) if usual is not None else None,
             }
@@ -1883,7 +2082,8 @@ def export_rows(month, day, location_id, user):
     params = {"month": month + "-%", **scope_params(user)}
     sql = (
         "SELECT a.day,e.id employee_id,e.name,l.name location,a.status,a.check_in,a.check_out,a.source,"
-        "sh.shift_label,sh.shift_start,sh.shift_end FROM demo_attendance a "
+        "sh.shift_id,sh.shift_label,sh.shift_start,sh.shift_end,sh.billed_check_in,sh.billed_check_out,sh.arrival "
+        "FROM demo_attendance a "
         "JOIN demo_employees e ON e.id=a.employee_id JOIN demo_locations l ON l.id=a.location_id"
         + SHIFT_JOIN
         + "WHERE a.day LIKE :month AND "
@@ -1903,7 +2103,10 @@ def export_rows(month, day, location_id, user):
         rows = []
         for r in c.execute(text(sql), params).mappings():
             row = dict(r)
-            row["shift"] = shift_name(row.pop("shift_label"), row.pop("shift_start"), row.pop("shift_end"))
+            # The stored name of the shift; an old record with no name gets the suggested name.
+            label, start, has_shift = row.pop("shift_label"), row.pop("shift_start"), row.pop("shift_id")
+            row.pop("shift_end")
+            row["shift"] = shift_name(label, start) if has_shift else ""
             rows.append(row)
         if includes_today(month, day):
             rows += [
@@ -1917,6 +2120,9 @@ def export_rows(month, day, location_id, user):
                     "check_out": None,
                     "source": r["source"],
                     "shift": "",
+                    "billed_check_in": None,
+                    "billed_check_out": None,
+                    "arrival": None,
                 }
                 for r in unrecorded_today(c, user, location_id)
             ]
@@ -1943,8 +2149,21 @@ def export_csv(
     output = io.StringIO()
     writer = csv.DictWriter(
         output,
-        # "shift" is last, so readers that use the column order of older files keep working.
-        fieldnames=["day", "employee_id", "name", "location", "status", "check_in", "check_out", "source", "shift"],
+        # New columns go last, so readers that use the column order of older files keep working.
+        fieldnames=[
+            "day",
+            "employee_id",
+            "name",
+            "location",
+            "status",
+            "check_in",
+            "check_out",
+            "source",
+            "shift",
+            "billed_check_in",
+            "billed_check_out",
+            "arrival",
+        ],
     )
     writer.writeheader()
     writer.writerows({key: csv_cell_safe(value) for key, value in row.items()} for row in rows)
@@ -2111,7 +2330,7 @@ def settings(user=Depends(current_user)):
 def attendance_rules(user=Depends(current_user)):
     """The attendance rules of the user's company. Admins and supervisors can read them."""
     with engine.connect() as c:
-        return {"usual_shift_enabled": usual_shift_enabled(c, user["company_id"])}
+        return attendance_rules_of(c, user["company_id"])
 
 
 @app.patch("/api/settings/attendance-rules")
@@ -2119,19 +2338,30 @@ def update_attendance_rules(body: AttendanceRulesBody, user=Depends(current_user
     """Admin only. "Usual shift" shows each guard under the usual shift; it never blocks a check-in."""
     if user["role"] != "admin":
         raise HTTPException(403, "Admin required")
+    changes = body.model_dump(exclude_none=True)
     with engine.begin() as c:
-        before = usual_shift_enabled(c, user["company_id"])
+        before = attendance_rules_of(c, user["company_id"])
+        # Fixed column names only; each value is a bound parameter.
+        values = {
+            "usual_shift_enabled": 1 if changes.get("usual_shift_enabled", before["usual_shift_enabled"]) else 0,
+            "checkin_buffer_minutes": changes.get("checkin_buffer_minutes", before["checkin_buffer_minutes"]),
+            "checkout_buffer_minutes": changes.get("checkout_buffer_minutes", before["checkout_buffer_minutes"]),
+        }
         c.execute(
-            text("UPDATE demo_companies SET usual_shift_enabled=:value WHERE id=:id"),
-            {"value": 1 if body.usual_shift_enabled else 0, "id": user["company_id"]},
+            text(
+                "UPDATE demo_companies SET usual_shift_enabled=:usual_shift_enabled,"
+                "checkin_buffer_minutes=:checkin_buffer_minutes,checkout_buffer_minutes=:checkout_buffer_minutes "
+                "WHERE id=:id"
+            ),
+            {**values, "id": user["company_id"]},
         )
         audit(
             c,
             user,
             "settings.attendance_rules",
-            {"usual_shift_enabled": {"before": before, "after": body.usual_shift_enabled}},
+            {key: {"before": before[key], "after": value} for key, value in changes.items()},
         )
-    return {"usual_shift_enabled": body.usual_shift_enabled}
+        return attendance_rules_of(c, user["company_id"])
 
 
 @app.patch("/api/settings/profile")
@@ -2187,7 +2417,8 @@ def create_location(body: LocationBody, user=Depends(current_user)):
                 {"user": body.supervisor_id, "location": body.id},
             )
         audit(c, user, "settings.location.create", body.model_dump())
-    return body.model_dump()
+        created_shifts = active_shifts(c, body.id)
+    return {**body.model_dump(), "shifts": created_shifts}
 
 
 @app.patch("/api/settings/locations/{location_id}")

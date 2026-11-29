@@ -11,6 +11,11 @@ The old app (`attendance-app.js`) does not change. Each screen gets these words 
 | Guard | A person whose attendance the app records. | employee, staff, worker |
 | Site | A place where guards work, for example a client branch. | location, branch |
 | Shift | A time window at a site, for example 9:00 am – 6:00 pm (IST). | duty (as a noun) |
+| Shift name | The name of a shift, for example "Night shift" or "Gate A". 20 letters or fewer. Shown as "Night shift · 8:00 pm – 8:00 am". | — |
+| Morning shift | Default name of a shift that starts from 4:00 am to 10:59 am. | — |
+| Afternoon shift | Default name of a shift that starts from 11:00 am to 3:59 pm. | — |
+| Evening shift | Default name of a shift that starts from 4:00 pm to 7:59 pm. | — |
+| Night shift | Default name of a shift that starts from 8:00 pm to 3:59 am. | — |
 | Now | Badge on the shift that runs at this time. | — |
 | Usual shift | The shift that a guard normally works. Optional. The guard can still check in to any shift. | default shift, "fixed shift" alone (use only "No fixed shift") |
 | Expected | Header count of guards with this usual shift before the shift starts, for example "11 expected". | due, planned |
@@ -19,6 +24,10 @@ The old app (`attendance-app.js`) does not change. Each screen gets these words 
 | Available | On Attendance: guards with no check-in today who are not listed under a shift. | free, idle |
 | 2nd shift today | Tag on the second check-in of a guard on the same day ("2nd shift" in a report of a past day). | double shift, overtime |
 | No shift | A check-in from before the shifts were set. It has no shift. | — |
+| Late | Amber tag on a check-in after the check-in buffer, but at or before the shift end. | delayed, tardy |
+| Billed | The times that the client pays for, for example "Billed 8:00 pm – 8:00 am". An on-time check-in is billed from the shift start. A check-out is billed up to the shift end. | charged, invoiced |
+| Check-in buffer | Company rule: the minutes around the shift start in which a check-in is on time (Off, 15, 30, 45, 60). | grace time |
+| Check-out buffer | Company rule: the minutes after the shift end in which a check-out is allowed (Off, 15, 30, 45, 60). | grace time |
 | Check in (verb) | Record that a guard started work at a site. | clock in, sign in |
 | Check-in (noun) | The record of a guard who started work. | — |
 | Check out (verb) | Record that a guard finished work at a site. | clock out, sign out |

@@ -19,6 +19,9 @@ const BANNED: [RegExp, string][] = [
   [/\bon duty\b/i, 'checked in'],
   [/\blog ?(in|out)\b/i, 'sign in / sign out'],
   [/\bclock (in|out)\b/i, 'check in / check out'],
+  [/\b(delayed|tardy)\b/i, 'late'],
+  [/\b(charged|invoiced)\b/i, 'billed'],
+  [/\bgrace\b/i, 'check-in buffer / check-out buffer'],
 ];
 
 const SRC = path.resolve(import.meta.dirname);

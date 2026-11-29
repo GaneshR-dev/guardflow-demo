@@ -5,7 +5,7 @@ import { StatTile } from '@/components/StatTile';
 import { StickySearchBar } from '@/components/StickySearchBar';
 import { Button } from '@/components/ui/button';
 import { fmtDate, fmtTime, plural, shortLoc, STATUS_LABEL, todayISO } from '@/lib/format';
-import { shiftName, shiftTimes } from '@/lib/shift';
+import { billedText, shiftName, shiftTimes } from '@/lib/shift';
 import { TONE_TEXT } from '@/lib/tone';
 import { useScrolledPast } from '@/lib/useScrolledPast';
 import type { Location, ReportRow } from '@/types/api';
@@ -63,7 +63,7 @@ function groupHeading(g: ReportGroup, usualShift: boolean) {
     };
   if (g.kind === 'none') return { title: 'No shift', icon: 'none' as const, sub: 'Records with no shift' };
   const s = g.shift!;
-  return { title: shiftName(s), icon: shiftIcon(s.shift_start), sub: s.label?.trim() ? shiftTimes(s) : undefined };
+  return { title: shiftName(s), icon: shiftIcon(s.shift_start), sub: shiftTimes(s) };
 }
 
 // One day at one site. The status filter and the search work on the phone, with no new request.
@@ -118,6 +118,7 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
   const avg = hours.length ? hours.reduce((a, b) => a + b, 0) / hours.length : 0;
   // A guard can have more than one shift, so rows are entries, not guards.
   const guards = new Set(rows.map((r) => r.employee_id)).size;
+  const late = rows.filter((r) => r.arrival === 'late').length;
   // A site with shifts: one group for each shift. The filter and the search work inside each group.
   const usual = usualShift ?? !!rules.data?.usual_shift_enabled;
   const groups = reportGroups(rows, usual);
@@ -154,7 +155,7 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
             ? `${plural(shown.length, 'entry', 'entries')} · ${STATUS_LABEL[status].toLowerCase()}`
             : find
               ? `${plural(shown.length, 'entry', 'entries')} found`
-              : `${plural(guards, 'guard')} · ${plural(rows.length, 'entry', 'entries')}`}
+              : `${plural(guards, 'guard')} · ${plural(rows.length, 'entry', 'entries')}${late ? ` · ${late} late` : ''}`}
         </strong>
         {status !== 'all' ? (
           <Button variant="link" className="h-11 px-0 text-blue" onClick={() => onStatus('all')}>
@@ -186,6 +187,8 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
                   id={r.employee_id}
                   tag={nthShiftTag(nth, false)}
                   status={rowStatus(r)}
+                  late={r.arrival === 'late'}
+                  note={billedText(r)}
                 />
               ))}
             />
@@ -199,6 +202,8 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
               name={r.employee_name}
               id={r.employee_id}
               status={rowStatus(r)}
+              late={r.arrival === 'late'}
+              note={billedText(r)}
             />
           ))}
         </GuardList>

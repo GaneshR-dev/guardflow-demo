@@ -444,11 +444,79 @@ describe('Edit times uses the site shift', () => {
     });
   });
 
+  test('the check-out buffer from the rules moves the limit (#46)', async () => {
+    withShift('09:00', '18:00');
+    reply('GET /api/settings/attendance-rules', {
+      status: 200,
+      body: { usual_shift_enabled: false, checkin_buffer_minutes: 60, checkout_buffer_minutes: 15 },
+    });
+    const sheet = await openSheet();
+    expect(await within(sheet).findByText(/Check-out by 6:15 pm\./)).toBeInTheDocument();
+    await userEvent.type(within(sheet).getByLabelText('Reason'), 'Late fix');
+    setTime(sheet, 'Check-out time', '18:15');
+    expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Save times' })).toBeEnabled();
+    setTime(sheet, 'Check-out time', '18:16');
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('Check-out must be at or before 6:15 pm.');
+    expect(within(sheet).getByRole('button', { name: 'Save times' })).toBeDisabled();
+  });
+
+  test('while the rule loads: no check-out error and "Save times" is disabled', async () => {
+    withShift('09:00', '18:00');
+    let release: (r: Response) => void = () => {};
+    // The mock from beforeEach answers all other requests.
+    const slow = fetchMock.getMockImplementation() as (url: string, opts?: RequestInit) => Promise<Response>;
+    fetchMock.mockImplementation((url: string, opts: RequestInit = {}) =>
+      key(url, opts.method) === 'GET /api/settings/attendance-rules'
+        ? new Promise<Response>((r) => (release = r))
+        : slow(url, opts),
+    );
+    const sheet = await openSheet();
+    await userEvent.type(within(sheet).getByLabelText('Reason'), 'Late fix');
+    setTime(sheet, 'Check-out time', '18:10');
+    expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
+    expect(within(sheet).getByRole('button', { name: 'Save times' })).toBeDisabled();
+    release(new Response(JSON.stringify({ usual_shift_enabled: false, checkout_buffer_minutes: 15 })));
+    await waitFor(() => expect(within(sheet).getByRole('button', { name: 'Save times' })).toBeEnabled());
+    expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  test('the attendance answer can give the check-out buffer; then the rules do not load', async () => {
+    withShift('09:00', '18:00');
+    reply('GET /api/attendance', { status: 200, body: { ...ANSWER, checkout_buffer_minutes: 30 } });
+    const sheet = await openSheet();
+    expect(sheet).toHaveTextContent('Check-out by 6:30 pm.');
+    expect(calls('GET /api/settings/attendance-rules')).toHaveLength(0);
+  });
+
   test('a site with no shift says so and has no limit', async () => {
     const sheet = await openSheet();
     expect(sheet).toHaveTextContent('No shift set for this site.');
     setTime(sheet, 'Check-out time', '23:00');
     expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
+describe('Late tag (#46)', () => {
+  test('a late check-in has an amber "Late" tag; on time and old records have none', async () => {
+    reply('GET /api/attendance', {
+      status: 200,
+      body: {
+        ...ANSWER,
+        rows: [
+          rec('EMP1', 'Anil Sharma', 'checked_in', { arrival: 'late' }),
+          rec('EMP2', 'Meena P', 'checked_in', { arrival: 'on_time' }),
+          rec('EMP3', 'Suresh K', 'completed'),
+        ],
+      },
+    });
+    show();
+    await screen.findByText('Anil Sharma');
+    const card = (name: string) => screen.getByText(name).closest('li')!;
+    expect(within(card('Anil Sharma')).getByText('Checked in 9:04 am')).toBeInTheDocument();
+    expect(within(card('Anil Sharma')).getByText('Late')).toHaveClass('bg-amber-soft', 'text-amber-text');
+    expect(within(card('Meena P')).queryByText('Late')).not.toBeInTheDocument();
+    expect(within(card('Suresh K')).queryByText('Late')).not.toBeInTheDocument();
   });
 });
 
@@ -629,6 +697,34 @@ describe('Attendance by shift', () => {
     await userEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Check in' }));
     expect(await screen.findByText('Manoj T checked in')).toBeInTheDocument();
     expect(screen.getByText('Night shift · 8:32 pm')).toBeInTheDocument();
+  });
+
+  test('shift names (#52): the server name, else the suggested name with " 2"; the times under it', async () => {
+    const morning = { id: 's-m1', label: null, shift_start: '06:00', shift_end: '14:00' };
+    const morning2 = { id: 's-m2', label: null, shift_start: '08:00', shift_end: '16:00' };
+    const night = { id: 's-n', label: null, name: 'Night shift', shift_start: '20:00', shift_end: '08:00' };
+    reply('GET /api/attendance', {
+      status: 200,
+      body: {
+        ...BY_SHIFT,
+        shifts: [morning, morning2, night],
+        rows: [
+          inShift('EMP1', 'Ananya Rao', 'checked_in', { ...night, label: 'Night shift' }, '2026-11-29T14:28:00Z'),
+          inShift('EMP5', 'Kiran S', 'completed', { ...morning2, label: '' }, '2026-11-29T02:30:00Z', {
+            shift_label: null,
+          }),
+        ],
+      },
+    });
+    show();
+    await screen.findByText('Ananya Rao');
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Night shift',
+      'Morning shift',
+      'Morning shift 2',
+    ]);
+    expect(header(/^Morning shift 2/)).toHaveTextContent('8:00 am – 4:00 pm · finished');
+    expect(header(/^Night shift/)).toHaveTextContent('8:00 pm – 8:00 am');
   });
 
   test('a site with no shifts keeps one list; only an admin gets "Add shifts"', async () => {

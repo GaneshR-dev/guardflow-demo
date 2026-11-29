@@ -104,4 +104,126 @@ describe('Attendance rules', () => {
     await userEvent.click(within(alert).getByRole('button', { name: 'Try again' }));
     await waitFor(async () => expect(await toggle()).toBeChecked());
   });
+
+  describe('Buffer time (#46)', () => {
+    const group = (name: string) => screen.findByRole('radiogroup', { name });
+    const RULES = { usual_shift_enabled: false, checkin_buffer_minutes: 60, checkout_buffer_minutes: 0 };
+
+    test('two groups of 5 choices with the texts; the values from the server are checked', async () => {
+      reply('GET /api/settings/attendance-rules', { status: 200, body: RULES });
+      show();
+      const inGroup = await group('Check-in buffer');
+      expect(
+        within(inGroup)
+          .getAllByRole('radio')
+          .map((b) => b.textContent),
+      ).toEqual(['Off', '15', '30', '45', '60']);
+      expect(within(inGroup).getByRole('radio', { name: '60 minutes' })).toHaveAttribute('aria-checked', 'true');
+      expect(inGroup).toHaveAccessibleDescription('A late check-in up to this time is on time. Minutes. Most is 60.');
+      const outGroup = await group('Check-out buffer');
+      expect(within(outGroup).getByRole('radio', { name: 'Off' })).toHaveAttribute('aria-checked', 'true');
+      expect(outGroup).toHaveAccessibleDescription(
+        'A check-out up to this time after the shift end is allowed. Minutes. Off: no check-out after the shift end.',
+      );
+      // One Tab stop in each group: the checked choice.
+      expect(within(outGroup).getByRole('radio', { name: 'Off' })).toHaveAttribute('tabindex', '0');
+      expect(within(outGroup).getByRole('radio', { name: '15 minutes' })).toHaveAttribute('tabindex', '-1');
+    });
+
+    test('an older server with no buffer fields shows 60 and Off', async () => {
+      show();
+      const inGroup = await group('Check-in buffer');
+      expect(within(inGroup).getByRole('radio', { name: '60 minutes' })).toHaveAttribute('aria-checked', 'true');
+      expect(within(await group('Check-out buffer')).getByRole('radio', { name: 'Off' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
+    });
+
+    test('an admin chooses 30: one request with only that rule, the toast "Saved"', async () => {
+      reply('GET /api/settings/attendance-rules', { status: 200, body: RULES });
+      reply('PATCH /api/settings/attendance-rules', {
+        status: 200,
+        body: { ...RULES, checkin_buffer_minutes: 30 },
+      });
+      show();
+      const inGroup = await group('Check-in buffer');
+      await userEvent.click(within(inGroup).getByRole('radio', { name: '30 minutes' }));
+      // Sonner keeps the toasts of the tests before, so there can be more than one.
+      expect((await screen.findAllByText('Saved')).length).toBeGreaterThan(0);
+      expect(within(inGroup).getByRole('radio', { name: '30 minutes' })).toHaveAttribute('aria-checked', 'true');
+      expect(within(inGroup).getByRole('radio', { name: '60 minutes' })).toHaveAttribute('aria-checked', 'false');
+      expect(calls('PATCH /api/settings/attendance-rules')).toHaveLength(1);
+      expect(JSON.parse(calls('PATCH /api/settings/attendance-rules')[0][1].body)).toEqual({
+        checkin_buffer_minutes: 30,
+      });
+      // The other rules stay.
+      expect(within(await group('Check-out buffer')).getByRole('radio', { name: 'Off' })).toHaveAttribute(
+        'aria-checked',
+        'true',
+      );
+      expect(await toggle()).not.toBeChecked();
+    });
+
+    test('the arrow keys move the focus and do not save; Space saves', async () => {
+      reply('GET /api/settings/attendance-rules', { status: 200, body: RULES });
+      reply('PATCH /api/settings/attendance-rules', {
+        status: 200,
+        body: { ...RULES, checkout_buffer_minutes: 15 },
+      });
+      show();
+      const outGroup = await group('Check-out buffer');
+      within(outGroup).getByRole('radio', { name: 'Off' }).focus();
+      await userEvent.keyboard('{ArrowRight}');
+      expect(within(outGroup).getByRole('radio', { name: '15 minutes' })).toHaveFocus();
+      expect(calls('PATCH /api/settings/attendance-rules')).toHaveLength(0);
+      await userEvent.keyboard(' ');
+      // Sonner keeps the toasts of the tests before, so there can be more than one.
+      expect((await screen.findAllByText('Saved')).length).toBeGreaterThan(0);
+      expect(JSON.parse(calls('PATCH /api/settings/attendance-rules')[0][1].body)).toEqual({
+        checkout_buffer_minutes: 15,
+      });
+    });
+
+    test('a 422 shows the server text and keeps the old value', async () => {
+      reply('GET /api/settings/attendance-rules', { status: 200, body: RULES });
+      reply('PATCH /api/settings/attendance-rules', { status: 422, body: { detail: 'Choose 0, 15, 30, 45 or 60.' } });
+      show();
+      const inGroup = await group('Check-in buffer');
+      await userEvent.click(within(inGroup).getByRole('radio', { name: '15 minutes' }));
+      expect(await screen.findByRole('alert')).toHaveTextContent('Choose 0, 15, 30, 45 or 60.');
+      expect(within(inGroup).getByRole('radio', { name: '60 minutes' })).toHaveAttribute('aria-checked', 'true');
+      // The error shows under the check-in group, before the check-out group.
+      const outGroup = await group('Check-out buffer');
+      expect(
+        screen.getByRole('alert').compareDocumentPosition(outGroup) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).toBeTruthy();
+      expect(
+        screen.getByRole('alert').compareDocumentPosition(inGroup) & Node.DOCUMENT_POSITION_PRECEDING,
+      ).toBeTruthy();
+    });
+
+    test('an unknown value checks no choice; the first choice is the Tab stop', async () => {
+      reply('GET /api/settings/attendance-rules', { status: 200, body: { ...RULES, checkin_buffer_minutes: 20 } });
+      show();
+      const inGroup = await group('Check-in buffer');
+      for (const r of within(inGroup).getAllByRole('radio')) expect(r).toHaveAttribute('aria-checked', 'false');
+      expect(within(inGroup).getByRole('radio', { name: 'Off' })).toHaveAttribute('tabindex', '0');
+      expect(within(inGroup).getByRole('radio', { name: '15 minutes' })).toHaveAttribute('tabindex', '-1');
+    });
+
+    test('a supervisor sees the values and cannot change them', async () => {
+      startSession('t', { id: 'supervisor.demo', name: 'Sup', role: 'supervisor', company_id: 'c1' });
+      reply('GET /api/settings/attendance-rules', {
+        status: 200,
+        body: { ...RULES, checkin_buffer_minutes: 45 },
+      });
+      show();
+      const inGroup = await group('Check-in buffer');
+      expect(within(inGroup).getByRole('radio', { name: '45 minutes' })).toHaveAttribute('aria-checked', 'true');
+      for (const r of within(inGroup).getAllByRole('radio')) expect(r).toBeDisabled();
+      await userEvent.click(within(inGroup).getByRole('radio', { name: '15 minutes' }));
+      expect(calls('PATCH /api/settings/attendance-rules')).toHaveLength(0);
+    });
+  });
 });

@@ -83,7 +83,9 @@ describe('Sites list', () => {
     const hsr = screen.getByRole('link', { name: /HSR Layout/ });
     expect(hsr).toHaveAttribute('href', '/locations/loc-hsr');
     expect(hsr).toHaveTextContent('Bengaluru · HSR Sector 2');
-    expect(hsr).toHaveTextContent('24 active guards · 2 disabled · 2 shifts');
+    expect(hsr).toHaveTextContent(
+      '24 active guards · 2 disabledMorning shift · 9:00 am – 6:00 pmNight · 10:00 pm – 6:00 am',
+    );
     expect(screen.getByText('1 disabled site').closest('details')).not.toHaveAttribute('open');
     expect(calls('GET /api/locations')).toHaveLength(1);
   });
@@ -152,7 +154,7 @@ describe('Add a site', () => {
     reply('POST /api/settings/locations', { status: 200, body: { id: 'loc-pune-baner' } });
     show('/locations?add=1');
     const sheet = await screen.findByRole('dialog', { name: 'Add a site' });
-    await userEvent.type(within(sheet).getByLabelText('Name'), 'Pune - Baner');
+    await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), 'Pune - Baner');
     await userEvent.type(within(sheet).getByLabelText('Area'), 'Baner Road');
     await userEvent.type(within(sheet).getByLabelText('Start time'), '22:00');
     // A half shift row blocks the save.
@@ -170,7 +172,7 @@ describe('Add a site', () => {
     expect(body('POST /api/settings/locations')).toEqual({
       name: 'Pune - Baner',
       area: 'Baner Road',
-      shifts: [{ label: null, shift_start: '22:00', shift_end: '06:00' }],
+      shifts: [{ label: 'Night shift', shift_start: '22:00', shift_end: '06:00' }],
       supervisor_id: 'supervisor.demo',
     });
     await waitFor(() => expect(screen.getByTestId('url')).toHaveTextContent('/locations/loc-pune-baner'));
@@ -180,7 +182,7 @@ describe('Add a site', () => {
     reply('POST /api/settings/locations', { status: 200, body: { id: 'loc-x' } });
     show('/locations?add=1');
     const sheet = await screen.findByRole('dialog', { name: 'Add a site' });
-    await userEvent.type(within(sheet).getByLabelText('Name'), 'Pune - Wakad');
+    await userEvent.type(within(sheet).getByRole('textbox', { name: 'Name' }), 'Pune - Wakad');
     await userEvent.type(within(sheet).getByLabelText('Area'), 'Wakad');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Add a shift' }));
     const starts = within(sheet).getAllByLabelText('Start time');
@@ -205,8 +207,8 @@ describe('Site screen', () => {
     expect(await screen.findByRole('heading', { name: 'HSR Layout' })).toBeInTheDocument();
     expect(screen.getByText('Bengaluru · HSR Sector 2')).toBeInTheDocument();
     const shifts = screen.getByRole('region', { name: 'Shifts' });
-    expect(shifts).toHaveTextContent('9:00 am – 6:00 pm IST');
-    expect(shifts).toHaveTextContent('10:00 pm – 6:00 am IST · Ends the next day');
+    expect(shifts).toHaveTextContent('Morning shift · 9:00 am – 6:00 pm IST');
+    expect(shifts).toHaveTextContent('Night · 10:00 pm – 6:00 am IST · Ends the next day');
     expect(screen.getByRole('link', { name: /Guards/ })).toHaveAttribute('href', '/employees?site=loc-hsr');
     expect(screen.getByRole('link', { name: /Guards/ })).toHaveTextContent('2 disabled guards');
     expect(screen.getByRole('link', { name: 'Mark attendance here' })).toHaveAttribute(
@@ -289,8 +291,108 @@ describe('Site screen', () => {
     expect(body('PUT /api/settings/locations/loc-hsr/shifts')).toEqual({
       shifts: [
         { id: 's-night', label: 'Night', shift_start: '22:00', shift_end: '06:00' },
-        { label: null, shift_start: '06:00', shift_end: '14:00' },
+        { label: 'Morning shift', shift_start: '06:00', shift_end: '14:00' },
       ],
+    });
+  });
+
+  test('shift name: the suggestion follows the start time until the admin types; typed text stays', async () => {
+    reply('PUT /api/settings/locations/loc-hsr/shifts', { status: 200, body: {} });
+    show('/locations/loc-hsr?shifts=1');
+    const sheet = await screen.findByRole('dialog', { name: /Edit shifts/ });
+    // A saved shift with no name shows the suggested name; a saved name stays.
+    const names = () => within(sheet).getAllByRole('textbox', { name: /Shift \d Name/ }) as HTMLInputElement[];
+    expect(names().map((n) => n.value)).toEqual(['Morning shift', 'Night']);
+    // No real change yet: Save stays disabled.
+    const save = within(sheet).getByRole('button', { name: 'Save shifts' });
+    expect(save).toBeDisabled();
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Add a shift' }));
+    expect(names()[2].value).toBe('');
+    fireEvent.change(within(sheet).getAllByLabelText('Start time')[2], { target: { value: '16:30' } });
+    expect(names()[2].value).toBe('Evening shift');
+    fireEvent.change(within(sheet).getAllByLabelText('Start time')[2], { target: { value: '12:00' } });
+    expect(names()[2].value).toBe('Afternoon shift');
+    await userEvent.clear(names()[2]);
+    await userEvent.type(names()[2], 'Lobby');
+    fireEvent.change(within(sheet).getAllByLabelText('Start time')[2], { target: { value: '07:00' } });
+    expect(names()[2].value).toBe('Lobby');
+    fireEvent.change(within(sheet).getAllByLabelText('End time')[2], { target: { value: '15:00' } });
+    // Over 20 characters: the error shows under the name and Save is disabled.
+    await userEvent.type(names()[0], ' at the main gate');
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('Use 20 letters or fewer.');
+    expect(names()[0]).toHaveAttribute('aria-invalid', 'true');
+    expect(save).toBeDisabled();
+    await userEvent.clear(names()[0]);
+    await userEvent.type(names()[0], 'Day gate');
+    expect(within(sheet).queryByRole('alert')).not.toBeInTheDocument();
+    await userEvent.click(save);
+    await waitFor(() => expect(calls('PUT /api/settings/locations/loc-hsr/shifts')).toHaveLength(1));
+    expect(body('PUT /api/settings/locations/loc-hsr/shifts')).toEqual({
+      shifts: [
+        { label: 'Day gate', shift_start: '09:00', shift_end: '18:00' },
+        { label: 'Night', shift_start: '22:00', shift_end: '06:00' },
+        { label: 'Lobby', shift_start: '07:00', shift_end: '15:00' },
+      ],
+    });
+  });
+
+  test('three shifts with no name: the fields show the display names with the number; no change at open', async () => {
+    reply('GET /api/locations', {
+      status: 200,
+      body: SITES.map((l) =>
+        l.id === 'loc-hsr'
+          ? {
+              ...l,
+              shifts: [
+                { id: 's1', label: null, shift_start: '06:00', shift_end: '14:00' },
+                { id: 's2', label: null, shift_start: '20:00', shift_end: '06:00' },
+                { id: 's3', label: null, shift_start: '08:00', shift_end: '16:00' },
+              ],
+            }
+          : l,
+      ),
+    });
+    reply('PUT /api/settings/locations/loc-hsr/shifts', { status: 200, body: {} });
+    show('/locations/loc-hsr?shifts=1');
+    const sheet = await screen.findByRole('dialog', { name: /Edit shifts/ });
+    const names = () => within(sheet).getAllByRole('textbox', { name: /Shift \d Name/ }) as HTMLInputElement[];
+    expect(names().map((n) => n.value)).toEqual(['Morning shift', 'Night shift', 'Morning shift 2']);
+    expect(within(sheet).getByRole('button', { name: 'Save shifts' })).toBeDisabled();
+    // Remove shift 1: shift 3 is now the only morning shift.
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Remove shift 1' }));
+    expect(names().map((n) => n.value)).toEqual(['Night shift', 'Morning shift']);
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Save shifts' }));
+    await waitFor(() => expect(calls('PUT /api/settings/locations/loc-hsr/shifts')).toHaveLength(1));
+    expect(body('PUT /api/settings/locations/loc-hsr/shifts').shifts.map((s: { label: string }) => s.label)).toEqual([
+      'Night shift',
+      'Morning shift',
+    ]);
+  });
+
+  test('a long name on a new row with no times shows its error at once', async () => {
+    show('/locations/loc-hsr?shifts=1');
+    const sheet = await screen.findByRole('dialog', { name: /Edit shifts/ });
+    await userEvent.click(within(sheet).getByRole('button', { name: 'Add a shift' }));
+    await userEvent.type(within(sheet).getByRole('textbox', { name: 'Shift 3 Name' }), 'A very long shift name here');
+    expect(within(sheet).getByRole('alert')).toHaveTextContent('Use 20 letters or fewer.');
+    expect(within(sheet).getByRole('button', { name: 'Save shifts' })).toBeDisabled();
+  });
+
+  test('a rename only is a change: Save sends the new name', async () => {
+    reply('PUT /api/settings/locations/loc-hsr/shifts', { status: 200, body: {} });
+    show('/locations/loc-hsr?shifts=1');
+    const sheet = await screen.findByRole('dialog', { name: /Edit shifts/ });
+    const save = within(sheet).getByRole('button', { name: 'Save shifts' });
+    const night = within(sheet).getByRole('textbox', { name: 'Shift 2 Name' });
+    await userEvent.clear(night);
+    await userEvent.type(night, 'Night gate');
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
+    await waitFor(() => expect(calls('PUT /api/settings/locations/loc-hsr/shifts')).toHaveLength(1));
+    expect(body('PUT /api/settings/locations/loc-hsr/shifts').shifts[1]).toEqual({
+      label: 'Night gate',
+      shift_start: '22:00',
+      shift_end: '06:00',
     });
   });
 

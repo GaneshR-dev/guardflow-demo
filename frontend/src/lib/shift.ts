@@ -2,7 +2,10 @@
 // backend/demo_app.py) and checks it again. Times are IST "HH:MM". Minutes count from 00:00 on the
 // record day, so a value can be below 0 (the day before) or above 1440 (the next day).
 import type { Shift } from '@/types/api';
-import { fmtShift } from './format';
+import { fmtShift, fmtTime } from './format';
+import { displayNames, MAX_SHIFT_NAME, ownName, suggestShiftName } from './shiftNames';
+
+export { displayNames, MAX_SHIFT_NAME, suggestShiftName, withNames } from './shiftNames';
 
 const DAY = 24 * 60;
 
@@ -53,11 +56,33 @@ export const checkoutAt = (checkIn: string, checkOut: string) =>
 
 export type ShiftProblem = 'check_in_after_end' | 'check_out_after_end' | null;
 
-export function shiftProblem(shift: ShiftWindow | null, checkIn: string, checkOut: string): ShiftProblem {
+// `checkoutBuffer` (issue #46): the minutes after the shift end in which a check-out is allowed.
+export function shiftProblem(
+  shift: ShiftWindow | null,
+  checkIn: string,
+  checkOut: string,
+  checkoutBuffer = 0,
+): ShiftProblem {
   if (!shift || !checkIn) return null;
   if (minutes(checkIn) >= shift.end) return 'check_in_after_end';
-  if (checkOut && checkoutAt(checkIn, checkOut) > shift.end) return 'check_out_after_end';
+  if (checkOut && checkoutAt(checkIn, checkOut) > shift.end + checkoutBuffer) return 'check_out_after_end';
   return null;
+}
+
+// The billed times of a record when they are not the same as the real times (issue #46):
+// "Billed 8:00 pm – 8:00 am", or "Billed from 8:00 pm" before the check-out. Else null.
+export function billedText(r: {
+  check_in: string | null;
+  check_out: string | null;
+  billed_check_in?: string | null;
+  billed_check_out?: string | null;
+}) {
+  if (!r.check_in || !r.billed_check_in) return null;
+  const inText = fmtTime(r.billed_check_in);
+  const outText = r.check_out && r.billed_check_out ? fmtTime(r.billed_check_out) : null;
+  const differs = inText !== fmtTime(r.check_in) || (!!outText && outText !== fmtTime(r.check_out));
+  if (!differs) return null;
+  return outText ? `Billed ${inText} – ${outText}` : `Billed from ${inText}`;
 }
 
 // "2026-11-17" + 1 day → "2026-11-18".
@@ -71,16 +96,32 @@ export function addDay(day: string, days = 1) {
 export const shiftTimes = (s: { shift_start?: string | null; shift_end?: string | null }) =>
   `${fmtShift(s.shift_start)} – ${fmtShift(s.shift_end)}`;
 
-// The name of a shift in the app: its label, or its times when it has no label.
-export const shiftName = (s: { label?: string | null; shift_start?: string | null; shift_end?: string | null }) =>
-  s.label?.trim() || shiftTimes(s);
+// The name of a shift in the app (issue #52): the `name` from the server, else the label, else the
+// suggested name from the start time. The times only when the start is not known.
+export const shiftName = (s: {
+  name?: string | null;
+  label?: string | null;
+  shift_start?: string | null;
+  shift_end?: string | null;
+}) => ownName(s) || shiftTimes(s);
+
+// "Night shift · 8:00 pm – 8:00 am".
+export const shiftNameTimes = (s: {
+  name?: string | null;
+  label?: string | null;
+  shift_start?: string | null;
+  shift_end?: string | null;
+}) => (s.shift_start ? `${shiftName(s)} · ${shiftTimes(s)}` : shiftName(s));
 
 // One row of the shift editor. Empty times are allowed while the user types.
 export interface ShiftRow {
   key: number;
   // The ID of a saved shift. The server keeps the same shift (and its links) when the save sends it.
   id?: string;
-  label?: string | null;
+  // The name field. It shows the suggested name until the admin types in it.
+  label: string;
+  // True when the admin typed the name, or the saved shift has a name. Else the name follows the start.
+  named: boolean;
   start: string;
   end: string;
 }
@@ -89,22 +130,48 @@ export const MAX_SHIFTS = 5;
 
 let nextKey = 1;
 // A new editor row, empty or from a saved shift. The key keeps React rows in place.
-export const newShiftRow = (s?: Shift): ShiftRow => ({
-  key: nextKey++,
-  id: s?.id,
-  label: s?.label ?? null,
-  start: s?.shift_start ?? '',
-  end: s?.shift_end ?? '',
-});
+export const newShiftRow = (s?: Shift): ShiftRow => {
+  const label = s?.label?.trim() || '';
+  return {
+    key: nextKey++,
+    id: s?.id,
+    label: label || suggestShiftName(s?.shift_start),
+    named: !!label,
+    start: s?.shift_start ?? '',
+    end: s?.shift_end ?? '',
+  };
+};
+
+// A change to one row. A new start time changes the name too, while the admin has not typed one.
+export function changeShiftRow(r: ShiftRow, change: Partial<Pick<ShiftRow, 'label' | 'start' | 'end'>>): ShiftRow {
+  const next = { ...r, ...change };
+  if (change.label !== undefined) next.named = true;
+  else if (change.start !== undefined && !r.named) next.label = suggestShiftName(change.start);
+  return next;
+}
+
+// The name field of each row that the admin has not typed in: the display name of that shift in
+// this list, with " 2" for a second shift with the same name. A save then stores what the admin sees.
+export function syncShiftNames(rows: ShiftRow[]): ShiftRow[] {
+  const names = displayNames(rows.map((r) => ({ label: r.named ? r.label : null, shift_start: r.start })));
+  return rows.map((r, i) => (r.named || !r.start || r.label === names[i] ? r : { ...r, label: names[i] }));
+}
+
+// The name problem of a row, or null.
+export const shiftNameProblem = (r: ShiftRow) =>
+  r.label.trim().length > MAX_SHIFT_NAME ? `Use ${MAX_SHIFT_NAME} letters or fewer.` : null;
 
 // The server rules for the shift windows of a site (ShiftBody and _unique_windows in
 // backend/demo_app.py): both times, start and end differ, no window two times, at most 5.
 // A row with no times is not a shift and is ignored. Returns the first problem, or null.
-export function shiftRowsProblem(rows: ShiftRow[]): { row: number; text: string } | null {
+// A name over 20 characters shows under the name field (`field: 'name'`).
+export function shiftRowsProblem(rows: ShiftRow[]): { row: number; text: string; field?: 'name' } | null {
   const seen = new Map<string, number>();
   let count = 0;
   for (const [i, r] of rows.entries()) {
     const n = i + 1;
+    const nameProblem = shiftNameProblem(r);
+    if (nameProblem) return { row: i, text: nameProblem, field: 'name' };
     if (!r.start && !r.end) continue;
     if (!r.start || !r.end) return { row: i, text: `Add both times for shift ${n}, or remove it.` };
     if (r.start === r.end) return { row: i, text: `Shift ${n}: the start and the end must be different.` };
@@ -123,7 +190,7 @@ export const shiftRowsBody = (rows: ShiftRow[]) =>
     .filter((r) => r.start && r.end)
     .map((r) => ({
       ...(r.id ? { id: r.id } : {}),
-      label: r.label || null,
+      label: r.label.trim() || null,
       shift_start: r.start,
       shift_end: r.end,
     }));
