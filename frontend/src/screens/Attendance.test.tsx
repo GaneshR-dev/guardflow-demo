@@ -741,4 +741,151 @@ describe('Attendance by shift', () => {
     expect(screen.getByText('No shifts at this site yet.')).toBeInTheDocument();
     expect(screen.queryByRole('link', { name: 'Add shifts' })).not.toBeInTheDocument();
   });
+  describe('an empty shift section (#53)', () => {
+    const LATE = { id: 's-late', label: 'Late shift', shift_start: '22:00', shift_end: '06:00' };
+    const WITH_LATE: AttendanceAnswer = { ...BY_SHIFT, shifts: [DAY_SHIFT, NIGHT, LATE] };
+    const rules = (usual_shift_enabled: boolean) =>
+      reply('GET /api/settings/attendance-rules', {
+        status: 200,
+        body: { usual_shift_enabled, checkin_buffer_minutes: 60, checkout_buffer_minutes: 15 },
+      });
+    const showWithToasts = () =>
+      render(
+        <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+          <MemoryRouter initialEntries={['/attendance?location=loc-hsr']}>
+            <Attendance />
+            <Toaster />
+          </MemoryRouter>
+        </QueryClientProvider>,
+      );
+    const addGuard = async () => {
+      const dialog = await screen.findByRole('dialog');
+      await userEvent.type(within(dialog).getByLabelText('Name'), 'Lata V');
+      await userEvent.type(within(dialog).getByLabelText('Phone'), '9876543210');
+      return dialog;
+    };
+    const body = () => JSON.parse(calls('POST /api/employees').at(-1)![1].body as string);
+
+    beforeEach(() => {
+      reply('GET /api/attendance', { status: 200, body: WITH_LATE });
+    });
+
+    test('admin: the text and "Add guards"; other sections do not change', async () => {
+      show();
+      await screen.findByText('Ananya Rao');
+      expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+        'Night shift',
+        'Late shift',
+        'Day shift',
+        'Available',
+      ]);
+      const late = section('Late shift');
+      expect(within(late).getByText('No guards in this shift yet.')).toBeInTheDocument();
+      const add = within(late).getByRole('button', { name: 'Add guards to Late shift' });
+      expect(add).toHaveTextContent('Add guards');
+      expect(add.className).toMatch(/h-11/);
+      // Only the empty section has it.
+      expect(screen.getAllByText('No guards in this shift yet.')).toHaveLength(1);
+      await userEvent.click(header(/^Available/));
+      expect(within(section('Available')).queryByText('No guards in this shift yet.')).not.toBeInTheDocument();
+    });
+
+    test('supervisor: the text only', async () => {
+      startSession('t', { id: 'supervisor.demo', name: 'Sup', role: 'supervisor', company_id: 'c1' });
+      show();
+      await screen.findByText('Ananya Rao');
+      expect(within(section('Late shift')).getByText('No guards in this shift yet.')).toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Add guards/ })).not.toBeInTheDocument();
+    });
+
+    test('usual shift on: the sheet has the site and this shift; the guard shows in the section at once', async () => {
+      rules(true);
+      reply(
+        'GET /api/attendance',
+        { status: 200, body: WITH_LATE },
+        {
+          status: 200,
+          body: { ...WITH_LATE, rows: [...WITH_LATE.rows, free('EMP30', 'Lata V', 's-late')] },
+        },
+      );
+      reply('POST /api/employees', { status: 200, body: { id: 'EMP30', name: 'Lata V' } });
+      showWithToasts();
+      await userEvent.click(await screen.findByRole('button', { name: 'Add guards to Late shift' }));
+      const dialog = await addGuard();
+      expect(within(dialog).getByText('The guard joins HSR Layout.')).toBeInTheDocument();
+      expect(await within(dialog).findByRole('radio', { name: /Late shift/ })).toBeChecked();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Add guard' }));
+      expect(await screen.findByText('Guard added · Lata V')).toBeInTheDocument();
+      expect(body()).toMatchObject({ location_id: 'loc-hsr', default_shift_id: 's-late' });
+      expect(await within(section('Late shift')).findByText('Lata V')).toBeInTheDocument();
+      expect(screen.queryByText('No guards in this shift yet.')).not.toBeInTheDocument();
+    });
+
+    test('usual shift off: "No check-ins" text; the sheet has the site, the hint and no shift', async () => {
+      rules(false);
+      reply('GET /api/attendance', { status: 200, body: { ...WITH_LATE, usual_shift_enabled: false } });
+      reply('POST /api/employees', { status: 200, body: { id: 'EMP30', name: 'Lata V' } });
+      show();
+      await screen.findByText('Ananya Rao');
+      expect(within(section('Late shift')).getByText('No check-ins in this shift yet.')).toBeInTheDocument();
+      expect(screen.queryByText('No guards in this shift yet.')).not.toBeInTheDocument();
+      await userEvent.click(await screen.findByRole('button', { name: 'Add guards to Late shift' }));
+      const dialog = await addGuard();
+      expect(within(dialog).getByText('The guard joins HSR Layout.')).toBeInTheDocument();
+      expect(await within(dialog).findByText(/turn on "Usual shift for guards"/)).toBeInTheDocument();
+      expect(within(dialog).queryByRole('radio')).not.toBeInTheDocument();
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Add guard' }));
+      await waitFor(() => expect(calls('POST /api/employees')).toHaveLength(1));
+      expect(body()).toEqual({ name: 'Lata V', phone: '9876543210', location_id: 'loc-hsr' });
+    });
+
+    test('"Add a guard" from the page has no shift after "Add guards"', async () => {
+      rules(true);
+      show();
+      await userEvent.click(await screen.findByRole('button', { name: 'Add guards to Late shift' }));
+      let dialog = await screen.findByRole('dialog');
+      await within(dialog).findByRole('radio', { name: /Late shift/ });
+      await userEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
+      await userEvent.click(screen.getByRole('button', { name: 'Add a guard' }));
+      dialog = await screen.findByRole('dialog');
+      expect(await within(dialog).findByRole('radio', { name: 'No fixed shift' })).toBeChecked();
+    });
+
+    test('a site with shifts and no guards shows each shift with the text; no Available or No shift', async () => {
+      reply('GET /api/attendance', {
+        status: 200,
+        body: { ...WITH_LATE, rows: [], summary: { checked_in: 0, completed: 0, not_in: 0 } },
+      });
+      show();
+      expect(await screen.findAllByText('No guards in this shift yet.')).toHaveLength(2);
+      expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+        'Night shift',
+        'Late shift',
+        'Day shift',
+      ]);
+      // The day shift ended, so it is folded. Open, it has its own text and no button.
+      await userEvent.click(header(/^Day shift/));
+      expect(within(section('Day shift')).getByText('Nobody checked in to this shift.')).toBeInTheDocument();
+      expect(within(section('Day shift')).queryByRole('button', { name: /Add guards/ })).not.toBeInTheDocument();
+      expect(screen.getAllByRole('button', { name: /^Add guards to/ })).toHaveLength(2);
+    });
+
+    test('usual shift off: an ended shift with no records has no button', async () => {
+      reply('GET /api/attendance', {
+        status: 200,
+        body: {
+          ...WITH_LATE,
+          rows: [],
+          usual_shift_enabled: false,
+          summary: { checked_in: 0, completed: 0, not_in: 0 },
+        },
+      });
+      show();
+      expect(await screen.findAllByText('No check-ins in this shift yet.')).toHaveLength(2);
+      await userEvent.click(header(/^Day shift/));
+      expect(within(section('Day shift')).getByText('Nobody checked in to this shift.')).toBeInTheDocument();
+      expect(within(section('Day shift')).queryByRole('button', { name: /Add guards/ })).not.toBeInTheDocument();
+    });
+  });
 });
