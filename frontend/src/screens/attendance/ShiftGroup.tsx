@@ -18,8 +18,8 @@ interface Props {
   onToggle: () => void;
   // The cards. Only the first 4 show until the user taps "Show N more".
   cards: ReactNode[];
-  // The text in an open list with no cards.
-  empty?: string;
+  // The content of an open list with no cards.
+  empty?: ReactNode;
 }
 
 // One shift (or "Available", or "No shift") with a header button that folds and opens the list.
@@ -92,7 +92,7 @@ export function ShiftGroup({ title, icon, badge, sub, counts, open, onToggle, ca
               )}
             </>
           ) : (
-            <p className="px-1 text-[13px] text-muted-foreground">{empty || 'Nobody in this group.'}</p>
+            (empty ?? <p className="px-1 text-[13px] text-muted-foreground">Nobody in this group.</p>)
           ))}
       </div>
     </section>

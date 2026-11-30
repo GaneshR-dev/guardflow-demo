@@ -21,6 +21,15 @@ Template:
 
 ## Entries
 
+## 2026-11-30 · Add guards from an empty shift (#53) · Claude Code (fe-builder, design-reviewer) · feat/empty-shift-add-guards
+- Request: an empty shift section on Attendance gets a way to add guards to the site (issue #53).
+- Changed: `screens/attendance/ShiftSections.tsx` and `ShiftGroup.tsx` (empty state and the admin button "Add guards", 44 px, aria-label "Add guards to <shift>"), `screens/Attendance.tsx` (opens the guard sheet with the shift), `components/GuardSheet.tsx` (new `defaultShift` prop, used only for a new guard), `docs/UI-GUIDE.md`.
+- Rules: usual shift on → "No guards in this shift yet." and the button opens "Add a guard" with the shift chosen. Usual shift off → "No check-ins in this shift yet." and the button opens the sheet with the #54 hint and no shift. A finished shift with no check-ins → "Nobody checked in to this shift." and no button. A supervisor sees the text only. "Available" and "No shift" do not change.
+- Also: a site with shifts and no guards now shows its shift sections (with this empty state) when no filter or search is on. Before, it showed the "No guards" empty state.
+- Tests: vitest 305 passed (25 files). Lint, format, typecheck and build pass. No backend change. Browser at 390 px with the real API: the 3 empty HSR shifts show the text and a 44 px button; "Add guards to Night shift" opens "Add a guard" with "Night shift" chosen. Nothing was saved.
+- Design review: 0 must fix; 2 should fix fixed (usual shift off text; finished shift); 1 note kept (each empty section repeats its text).
+- Open items: merge after #64.
+
 ## 2026-11-29 · Simpler app text and confirm password (#55, #56) · Claude Code (fe-builder, design-reviewer) · feat/text-and-password
 - Request: remove or shorten long help texts, rename "Open from earlier days" (#55). Add "Confirm password" to forms that set a password (#56).
 - Decision (owner): the new section name is "Missed check-out".
