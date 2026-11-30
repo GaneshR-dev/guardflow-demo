@@ -21,6 +21,106 @@ Template:
 
 ## Entries
 
+## 2026-11-30 · Add guards from an empty shift (#53) · Claude Code (fe-builder, design-reviewer) · feat/empty-shift-add-guards
+- Request: an empty shift section on Attendance gets a way to add guards to the site (issue #53).
+- Changed: `screens/attendance/ShiftSections.tsx` and `ShiftGroup.tsx` (empty state and the admin button "Add guards", 44 px, aria-label "Add guards to <shift>"), `screens/Attendance.tsx` (opens the guard sheet with the shift), `components/GuardSheet.tsx` (new `defaultShift` prop, used only for a new guard), `docs/UI-GUIDE.md`.
+- Rules: usual shift on → "No guards in this shift yet." and the button opens "Add a guard" with the shift chosen. Usual shift off → "No check-ins in this shift yet." and the button opens the sheet with the #54 hint and no shift. A finished shift with no check-ins → "Nobody checked in to this shift." and no button. A supervisor sees the text only. "Available" and "No shift" do not change.
+- Also: a site with shifts and no guards now shows its shift sections (with this empty state) when no filter or search is on. Before, it showed the "No guards" empty state.
+- Tests: vitest 305 passed (25 files). Lint, format, typecheck and build pass. No backend change. Browser at 390 px with the real API: the 3 empty HSR shifts show the text and a 44 px button; "Add guards to Night shift" opens "Add a guard" with "Night shift" chosen. Nothing was saved.
+- Design review: 0 must fix; 2 should fix fixed (usual shift off text; finished shift); 1 note kept (each empty section repeats its text).
+- Open items: merge after #64.
+
+## 2026-11-29 · Simpler app text and confirm password (#55, #56) · Claude Code (fe-builder, design-reviewer) · feat/text-and-password
+- Request: remove or shorten long help texts, rename "Open from earlier days" (#55). Add "Confirm password" to forms that set a password (#56).
+- Decision (owner): the new section name is "Missed check-out".
+- Changed (#55): `screens/Attendance.tsx` ("Missed check-out", help text removed), `screens/sites/SiteSheet.tsx` (city hint and site ID text removed; title "Edit site" kept), `screens/sites/SiteScreen.tsx` ("Mark attendance"), `screens/settings/Activity.tsx` (help text removed), `screens/settings/AccessUser.tsx` (title "New password" with the name under it; "They must sign in again with the new password.").
+- Changed (#56): new `components/NewPasswordFields.tsx` and `lib/password.ts`, used in User access › New password and Add a supervisor. "Passwords do not match." shows when the confirm value is complete or after it loses focus; Save stays disabled until they match. The confirm value is not sent. `PasswordInput.tsx`: the show/hide button is disabled with the field. My profile has no password change.
+- Docs and tests: `docs/GLOSSARY.md` ("Missed check-out"), `docs/UI-GUIDE.md`, `tests/test_next_sites.py`, vitest updates.
+- Tests: vitest 298 passed (25 files). Lint, format, typecheck and build pass. `pytest tests/test_next_*.py`: 7 passed, 9 skipped (no Playwright). No backend change. Browser at 390 px with the real API: "Missed check-out" shows; the new password sheet shows the new title and text, and two different passwords show the error and disable "Set password". Nothing was saved.
+- Design review: 0 must fix; 1 should fix and 1 note fixed; 2 notes for the owner (below).
+- Open items: "Add a supervisor" still says "Tell them the password yourself." (not in #55). In "Edit site" the placeholder "Bengaluru - HSR Layout" does not show, so nothing tells the "City - Site" form. Merge after #63.
+
+## 2026-11-29 · Usual shift hint in the guard sheet (#54) · Claude Code (pm, fe-builder, design-reviewer) · feat/add-guard-shift-hint
+- Request: "Add guard" has no shift choice. The PM decides if it is needed (issue #54).
+- Decision (pm agent, owner agreed): Option C. With "Usual shift for guards" on, the field shows as before. With it off and a site with shifts, one plain line tells where to turn it on. No field and no line for a site with no shifts or when the rules do not load. No backend change.
+- Changed: `frontend/src/components/GuardSheet.tsx` (the hint line), `GuardSheet.test.tsx` (6 cases), `docs/UI-GUIDE.md` (Guard sheet).
+- Tests: vitest 296 passed (25 files). Lint, format, typecheck and build pass. No backend change, so pytest did not change (231 passed, 25 skipped on the base branch). Browser at 390 px with the real API: with the setting off, "Add guard" with HSR Layout shows the hint and no shift choice. The setting was turned on again after the test.
+- Design review: 0 must fix, 0 should fix, 2 notes. The setting name now has quotes. The line wraps to 2 lines at 390 px (kept).
+- Open items: look at this decision again in #57 after 2 weeks of the trial. Merge after #62.
+
+## 2026-11-29 · Clear shift names (#52) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-names
+- Request: Give each shift a clear name from its start time. Let the admin change the name. Show the name with the times everywhere (issue #52).
+- Name rule: start 04:00–10:59 "Morning shift", 11:00–15:59 "Afternoon shift", 16:00–19:59 "Evening shift", 20:00–03:59 "Night shift".
+- Name rule: a label wins. Same names in one site get " 2", " 3". Maximum 20 characters. An empty name = no label.
+- Decision by Claude Code: "Morning shift", not "Morning" as the issue said, so that a name is clear alone.
+- Decision by Claude Code: an empty name is not a 422 (the issue said 422). It clears the label, and the suggested name shows.
+- Changed (backend): `backend/demo_shifts.py` (`suggest_shift_name()`, `display_names()`, `with_names()`, `clean_label()`, `MAX_SHIFT_LABEL = 20`).
+- Changed (backend): `backend/demo_app.py` (`name` on each shift in API answers; the check-in copy stores the display name; PUT shifts: trim, empty → null, more than 20 → 422).
+- Changed (backend): old records with no label get the suggested name in reports, Excel, CSV and rows. No database change.
+- Changed (frontend): `lib/shiftNames.ts` (new), `lib/shift.ts`, `lib/format.ts`, `types/api.ts`.
+- Changed (frontend): "Name" field (48 px) in each shift row (`ShiftFields.tsx`, `ShiftSheet.tsx`). It follows the start time until the admin types, and shows the numbered display name.
+- Changed (frontend): more than 20 characters shows "Use 20 letters or fewer." and disables Save.
+- Changed (frontend): "<name> · <start> – <end>" in the Sites list and the site screen (`SiteRow.tsx`, `SiteScreen.tsx`).
+- Changed (frontend): names in Attendance, Reports Day, Site detail, Guard sheet, Edit times and the toasts.
+- Changed (docs): `docs/GLOSSARY.md` (shift name and the 4 default names), `docs/UI-GUIDE.md` (shift sheet name field, names in the app).
+- Reviews: security review → no problems. 1 test gap (formula in exports) closed with a test.
+- Reviews: design review → 0 must fix; 1 should fix and 1 note fixed. 2 notes kept: a 7-line card for a site with 5 shifts fits at 390 px; "letters" also counts spaces.
+- Tests: `tests/test_shift_names.py` (new) and changes to old tests. `python -m pytest -q tests/` → 231 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 291 passed (25 files).
+- Tests: browser at 390 px with the real API: HSR Layout shows "Morning shift", "Night shift", "Morning shift 2" on the site screen and in the sheet.
+- Tests: browser: a 21-character name shows the error and disables Save. Nothing was saved.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI). Merge this PR after #61.
+- Open items: the number rule is case-sensitive ("Gate A" and "gate a" get no number).
+- Open items: the local demo database has 3 shifts at HSR Layout. Another collaborator added them during tests.
+
+## 2026-11-29 · Buffer time for check-in and check-out (#46) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/buffer-time
+- Request: Add a company check-in buffer and check-out buffer. Keep the real times and give billed times to the reports (issue #46).
+- Owner decisions: a check-in from start − buffer to start + buffer is on time and is billed from the shift start.
+- Owner decisions: a check-in after start + buffer is late. It gets a "Late" tag and is billed from the real time.
+- Owner decisions: the screens and Excel show the billed times. The buffer at check-in time is stored, so a later change does not change history.
+- Decision by Claude Code (told to the owner): the billed check-out is the real check-out, capped at the shift end.
+- Changed (backend): `backend/demo_db.py` (company settings `checkin_buffer_minutes`, default 60, and `checkout_buffer_minutes`, default 0; `arrival`, `billed_check_in`, `billed_check_out` on `demo_attendance_shifts`).
+- Changed (backend): `backend/demo_shifts.py` (the company setting replaces `EARLY_CHECKIN_MINUTES`; `arrival()` and the billed times).
+- Changed (backend): `backend/demo_app.py` (`PATCH /api/settings/attendance-rules`: admin only, values 0, 15, 30, 45, 60, else 422, `audit()`; edit-times check-out limit = shift end + check-out buffer; new fields on attendance and report rows; `late` counts in the summary).
+- Changed (backend): `backend/demo_reports.py` (Excel "Billed in", "Billed out", "Arrival" after "Exit time"; CSV columns added at the end).
+- Changed (frontend): Settings › Attendance rules "Buffer time" with two 5-choice controls (`screens/settings/BufferChoice.tsx`, new; `AttendanceRules.tsx`, `lib/rules.ts`).
+- Changed (frontend): "Late" tag on the Attendance and Reports Day cards; "Billed …" line on Reports Day; "· N late" in the Day summary; Edit times limit with the check-out buffer (`lib/shift.ts`, `EditTimesSheet.tsx`); `types/api.ts`; `index.css` (no `tap-tab` hover on a checked or disabled choice).
+- Changed (docs): `docs/GLOSSARY.md` ("Late", "Billed", "Check-in buffer", "Check-out buffer"), `docs/UI-GUIDE.md` (Attendance, Settings, Reports Day, Edit times).
+- Reviews: security review → 1 low finding (no guard for an unreadable stored shift time in edit times), fixed. Design review → 0 must fix, 0 should fix, 4 notes, all fixed.
+- Tests: `tests/test_buffer_time.py` (new) and changes to old tests. `python -m pytest -q tests/` → 210 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 278 passed (25 files).
+- Tests: browser at 390 px with the real API: the buffer controls are 44 px high, and each choice saves with "Saved". The check-out buffer was set to 15, checked on the server and set back to Off.
+- Tests: not tested in the browser: the "Late" tag and the "Billed" line (they need a late check-in in a running shift). API tests and vitest cover them.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI). Merge this PR after #60.
+- Open items: Month summary and Site detail do not show the late count.
+- Edit times uses the saved shift of the record for the limits and billing. Records with no saved shift use the old nearest-shift rule.
+- Open items: "Usual shift for guards" is on in the local demo database.
+
+## 2026-11-29 · Day and night shift separation (#48) · Claude Code (be-builder, fe-builder, security-reviewer, design-reviewer, pm) · feat/shift-separation
+- Request: Separate the guards and the records by shift on Attendance, Reports and Site detail. Add an optional usual shift for each guard and a company setting for it (issue #48).
+- Changed (backend): `backend/demo_db.py` (stable shift IDs, `active` flag, side table `demo_attendance_shifts` for the shift copy, `default_shift_id` on guards, `usual_shift_enabled` on companies, backfill). A side table, not new columns, so old positional inserts keep working.
+- Changed (backend): `backend/demo_shifts.py` (new): picks the shift at check-in. `EARLY_CHECKIN_MINUTES = 60`. The usual shift wins an overlap only when the setting is on. When no shift fits, the nearest start (until #51).
+- Changed (backend): `backend/demo_app.py`: 409 for a second check-in to the same shift instance; `GET /api/attendance` `by_shift=1` (the default keeps the old shape for `/app`); report shift fields; day summary by shift with `expected`; `GET` and `PATCH /api/settings/attendance-rules`. The `day` rule does not change.
+- Changed (backend): `backend/demo_reports.py` (Excel "Shift" column after "Location"; CSV `shift` last), `backend/demo_seed.py`.
+- Changed (frontend): Attendance shift sections (Now, Starts, finished; "Available"; "No shift"; "2nd shift today"; "Show N more" / "Show less"; Sonner toast with the shift name). `screens/attendance/shiftGroups.ts`, `ShiftGroup.tsx`, `ShiftSections.tsx` (new).
+- Changed (frontend): Reports Day grouped by shift (`screens/reports/dayGroups.ts`, new); new Site detail day cards with a bar for each shift; Guard sheet usual shift (default "No fixed shift").
+- Changed (frontend): new Settings › Attendance rules screen (`screens/settings/AttendanceRules.tsx`, `lib/rules.ts`); `ShiftSheet` keeps the shift IDs; plain error text on the changed screens; new shadcn `switch` and `radio-group`.
+- Changed (docs): `docs/GLOSSARY.md` (new words), `docs/UI-GUIDE.md` (Attendance, Reports, Site detail, Guard sheet, Settings, Sites).
+- Reviews: security review → 1 low finding (lock), fixed. Design review → 0 must fix; 2 should fix and 3 notes, all fixed.
+- Tests: `tests/test_shift_separation.py` (new) and changes to old tests. `python -m pytest -q tests/` → 190 passed, 25 skipped. `ruff check .` and `ruff format --check .` → pass.
+- Tests: `npm run lint` → 0 warnings; format, typecheck and build → pass; `npm test` → 261 passed (25 files).
+- Tests: browser at 390 px with the real API: Attendance sections and a check-in (the toast named the shift, the tiles changed), the Attendance rules switch saved, the Guard sheet usual shift field, Reports Day groups, Site detail cards.
+- Open items: Figma not updated (plan limit). The design is in the design canvas that the owner approved.
+- Open items: PostgreSQL tests skipped on this computer (they run in CI).
+- Open items: a check-in after a shift ends goes to that finished shift (folded) until #51. Shift names with no label show the times until #52.
+- Open items: the error texts of the old app do not change. The local demo database has a test check-in for "Add Gueard".
+
+## 2026-11-29 · Plain error text rule · Claude Code · feat/ai-agents
+- Request: Use generic error text. Do not guess that the network or the connection failed. Users are in India and many are not native English speakers.
+- Changed: `AGENTS.md` §4 (failure table: "Something went wrong. Please try again." with "Try again"; no last load time; short, simple error text), `docs/UI-GUIDE.md` (example error text).
+- Tests: docs change only. `python -m pytest -q tests/`, `ruff check .` and `ruff format --check .` → 167 passed, 25 skipped; Ruff check and format pass.
+- Open items: the live screens still show the old error text (for example "Could not load the report"). They change when each screen is built. Design for #48 is in a design canvas (Figma plan limit). New issues #51 and #52; #46 and #48 updated.
+
 ## 2026-11-29 · Role agents for Claude Code · Claude Code · feat/ai-agents
 - Request: Add design, FE, BE, security and PM agents for all collaborators. Tell how to use them.
 - Changed: `.claude/agents/` (`fe-builder`, `be-builder`, `design-reviewer`, `security-reviewer`, `pm`), `AGENTS.md` §10, `README.md` ("Agents for Claude Code"). The reviewers cannot use Artifact or the write tools of the claude.ai Figma and Claude Docs connectors. `security-reviewer` has no Figma tools. `design-reviewer` names the Figma file key and the frame IDs of the Reports screens (read with the Figma MCP on 2026-11-29).

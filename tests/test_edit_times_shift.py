@@ -7,6 +7,7 @@ PATCH /api/attendance/times against the seeded in-memory demo database. HSR Layo
 
 import os
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
@@ -16,8 +17,40 @@ from demo_app import app, local_today, shift_window
 from demo_db import LOCAL_TZ, engine
 from fastapi.testclient import TestClient
 from shift_helpers import temporary_shifts
+from sqlalchemy import text
 
 client = TestClient(app)
+
+
+@contextmanager
+def without_shift_copy(attendance_id):
+    """Hide the saved shift copy of one record, so an edit uses the site shift. Puts it back after."""
+    with engine.begin() as c:
+        saved = [
+            dict(r)
+            for r in c.execute(
+                text("SELECT * FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id}
+            ).mappings()
+        ]
+        c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id})
+    try:
+        yield
+    finally:
+        with engine.begin() as c:
+            c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id})
+            for row in saved:
+                c.execute(
+                    text(
+                        "INSERT INTO demo_attendance_shifts ("
+                        + ",".join(row)
+                        + ") VALUES ("
+                        + ",".join(":" + k for k in row)
+                        + ")"
+                    ),
+                    row,
+                )
+
+
 DAY = date(2026, 11, 17)
 
 
@@ -110,7 +143,7 @@ def test_overnight_shift_next_day_check_out_is_worked_out_and_limited():
     row = target_record(headers)
     next_day = (local_today() + timedelta(days=1)).isoformat()
     try:
-        with temporary_shifts(engine, "loc-hsr", [("22:00", "06:00")]):
+        with temporary_shifts(engine, "loc-hsr", [("22:00", "06:00")]), without_shift_copy(row["id"]):
             ok = edit(headers, row, check_in="22:05", check_out="05:50")
             assert ok.status_code == 200
             assert ok.json()["check_out_day"] == next_day
@@ -125,7 +158,7 @@ def test_site_with_no_shift_has_no_limit():
     headers = auth()
     row = target_record(headers)
     try:
-        with temporary_shifts(engine, "loc-hsr", []):
+        with temporary_shifts(engine, "loc-hsr", []), without_shift_copy(row["id"]):
             assert edit(headers, row, check_in="09:00", check_out="21:00").status_code == 200
     finally:
         restore(headers, row)

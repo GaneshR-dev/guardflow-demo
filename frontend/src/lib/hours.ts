@@ -25,13 +25,14 @@ export function openRecord(
 }
 
 // One row for each guard. When a guard has two rows (for example an earlier shift and an open
-// one), keep the checked-in row, else the first row.
+// one), keep the checked-in row, then a checked-out row, else the first row.
+const RANK: Record<AttendanceRecord['status'], number> = { checked_in: 2, completed: 1, not_in: 0 };
 export function oneRowEach(rows: AttendanceRecord[]) {
   const out: AttendanceRecord[] = [];
   for (const r of rows) {
     const i = out.findIndex((x) => x.employee_id === r.employee_id);
     if (i < 0) out.push(r);
-    else if (r.status === 'checked_in' && out[i].status !== 'checked_in') out[i] = r;
+    else if (RANK[r.status] > RANK[out[i].status]) out[i] = r;
   }
   return out;
 }

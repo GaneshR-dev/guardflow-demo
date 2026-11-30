@@ -1,5 +1,6 @@
 // Date, time and text helpers. Same output as the helpers in attendance-app.js.
 import type { AttendanceStatus, Location } from '@/types/api';
+import { withNames } from './shiftNames';
 
 // All attendance times are shown and entered in Indian Standard Time, whatever the device clock says.
 export const IST_TZ = 'Asia/Kolkata';
@@ -47,11 +48,16 @@ export const locationShifts = (l: Location) =>
       ? [{ shift_start: l.shift_start, shift_end: l.shift_end }]
       : [];
 
+// One line for each shift of a site (issue #52): "Night shift · 8:00 pm – 8:00 am".
+export const shiftLines = (l: Location) =>
+  withNames(locationShifts(l)).map((s) => `${s.name} · ${fmtShift(s.shift_start)} – ${fmtShift(s.shift_end)}`);
+
+// The shifts of a site in one line: "No shift set", the one shift, or "3 shifts".
 export const shiftLabel = (l: Location) => {
-  const shifts = locationShifts(l);
-  if (!shifts.length) return 'No shift set';
-  if (shifts.length === 1) return fmtShift(shifts[0].shift_start) + ' - ' + fmtShift(shifts[0].shift_end) + ' IST';
-  return shifts.length + ' shifts';
+  const lines = shiftLines(l);
+  if (!lines.length) return 'No shift set';
+  if (lines.length === 1) return lines[0];
+  return lines.length + ' shifts';
 };
 
 export const initials = (n: string) =>

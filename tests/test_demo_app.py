@@ -694,10 +694,13 @@ def test_excel_export_date_times_timezone_blanks_scope_and_filters():
         assert ".xlsx" in response.headers["content-disposition"]
         wb = load_workbook(BytesIO(response.content))
         ws = wb["Attendance"]
-        assert [c.value for c in ws[1]][:6] == [
+        assert [c.value for c in ws[1]][:9] == [
             "Date",
             "Entry time",
             "Exit time",
+            "Billed in",
+            "Billed out",
+            "Arrival",
             "Employee ID",
             "Employee name",
             "Location",
@@ -708,7 +711,7 @@ def test_excel_export_date_times_timezone_blanks_scope_and_filters():
         assert ws["B2"].value == expected
         assert ws["B2"].number_format == "hh:mm"
         assert ws["C3"].value is None
-        assert ws["E2"].data_type == "s" and ws["E2"].value == "=Do not execute"
+        assert ws["H2"].data_type == "s" and ws["H2"].value == "=Do not execute"
         assert wb["Report info"]["B2"].value == LOCAL_TZ.key
         assert ws.freeze_panes == "D2"
         assert (
@@ -723,7 +726,7 @@ def test_excel_export_date_times_timezone_blanks_scope_and_filters():
         all_scoped = load_workbook(
             BytesIO(client.get("/api/reports/export.xlsx?month=2026-01", headers=supervisor).content)
         ).active
-        assert {r[3] for r in list(all_scoped.values)[1:]} == {"EXCEL001"}
+        assert {r[6] for r in list(all_scoped.values)[1:]} == {"EXCEL001"}
         empty = load_workbook(BytesIO(client.get(url + "&day=2026-01-30", headers=supervisor).content)).active
         assert empty.max_row == 1
         # Old CSV remains compatible, and accepts the same selected-day filter.
@@ -757,10 +760,10 @@ def test_excel_workbook_overnight_and_unverified_timestamp():
     }
     ws = load_workbook(BytesIO(attendance_workbook([row], ZoneInfo("Asia/Kolkata"), "2026-11"))).active
     assert ws["B2"].value.hour == 20 and ws["C2"].value.hour == 8
-    assert "Exit date: 2026-11-11" in ws["I2"].value
+    assert "Exit date: 2026-11-11" in ws["M2"].value
     row["check_in"] = "2026-11-10T08:00:00"  # Unknown zone: do not guess.
     row["check_out"] = "not-a-timestamp"
     ws = load_workbook(BytesIO(attendance_workbook([row], ZoneInfo("Asia/Kolkata"), "2026-11"))).active
     assert ws["B2"].value == "2026-11-10T08:00:00"
     assert ws["C2"].value == "not-a-timestamp"
-    assert "original text retained" in ws["I2"].value
+    assert "original text retained" in ws["M2"].value

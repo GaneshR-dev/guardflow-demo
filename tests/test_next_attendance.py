@@ -109,7 +109,7 @@ def test_check_in_flow_sends_one_request():
         dialog = page.get_by_role("alertdialog", name="Confirm check-in")
         dialog.wait_for()
         dialog.get_by_role("button", name="Check in").dblclick()
-        page.get_by_text("Check-in recorded · Anil Kumar Sharma Venkataraman").wait_for()
+        page.get_by_text("Anil Kumar Sharma Venkataraman checked in").wait_for()
         posts = [c for c in calls if c[0] == "POST" and c[1] == "/api/attendance/checkin"]
         assert len(posts) == 1
         assert json.loads(posts[0][2]) == {

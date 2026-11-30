@@ -174,6 +174,7 @@ export function Reports() {
         error={current.error}
         atLocation={tab !== 'history' && !!site}
         what={tab === 'history' ? 'the history' : 'the report'}
+        plain={tab === 'day'}
         onRetry={() => current.refetch()}
         onChooseLocation={() => setSheetOpen(true)}
         onReset={
@@ -189,6 +190,7 @@ export function Reports() {
       <DayReportView
         key={`${daySite}|${date}`}
         rows={day.data!.rows}
+        usualShift={day.data!.usual_shift_enabled}
         date={date}
         site={siteRow}
         status={status}

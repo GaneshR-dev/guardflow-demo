@@ -87,13 +87,14 @@ Each screen and each action must handle loading, success and all failures. Do no
 
 | Failure | What to show |
 |---|---|
-| No network | Error state with "Try again". Keep the filters. Show the last load time if you have it. |
+| No network | Error state with the plain text "Something went wrong. Please try again." and a "Try again" button. Keep the filters. Do not name the network or the connection. |
 | 401 (session ended) | Send the user to the sign-in screen. Tell them to sign in again. |
 | 403 (no access) | A clear message, for example "You have no access to this location". No "Try again". |
 | 404 (not found) | A "not found" state with a way back (for example to the list). No "Try again" loop. |
 | 400, 409, 422 (bad or conflicting input) | The server message next to the form or action. Keep the values that the user typed. |
-| 500 and other server errors | Error state with "Try again". |
+| 500 and other server errors | Error state with the plain text "Something went wrong. Please try again." and a "Try again" button. |
 
+- Our users are in India, and many are not native English speakers. Keep error text short and simple. Do not guess the cause.
 - Use `emptyState()` and `reportError()` for these states. Use the tone `rpError` for errors.
 - Do not show raw JSON, stack traces or internal names to the user.
 - Do not catch an error and do nothing. If you must ignore an error, write a comment that tells why.

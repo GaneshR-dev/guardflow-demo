@@ -31,6 +31,11 @@ def location_row(headers, location_id):
     return next(loc for loc in rows if loc["id"] == location_id)
 
 
+def windows(row):
+    """The shift windows of a location row without their IDs and display names (see test_shift_names.py)."""
+    return [{k: v for k, v in s.items() if k not in ("id", "name")} for s in row["shifts"]]
+
+
 def test_create_with_multiple_shifts_lists_them_in_order():
     headers = auth()
     created = client.post(
@@ -124,7 +129,7 @@ def test_legacy_pair_create_also_fills_the_shift_table():
     )
     assert created.status_code == 200, created.text
     row = location_row(headers, "loc-legacy-pair")
-    assert row["shifts"] == [{"label": None, "shift_start": "08:00", "shift_end": "20:00"}]
+    assert windows(row) == [{"label": None, "shift_start": "08:00", "shift_end": "20:00"}]
     assert row["shift_start"] == "08:00" and row["shift_end"] == "20:00"
 
 
@@ -213,7 +218,7 @@ def test_shift_set_validation_rejects_bad_writes():
     )
     # Rejected writes change nothing.
     row = location_row(headers, "loc-legacy-pair")
-    assert row["shifts"] == [{"label": None, "shift_start": "08:00", "shift_end": "20:00"}]
+    assert windows(row) == [{"label": None, "shift_start": "08:00", "shift_end": "20:00"}]
     assert row["shift_start"] == "08:00" and row["shift_end"] == "20:00"
 
 
@@ -281,7 +286,7 @@ def test_raw_legacy_pair_edit_does_not_reconcile_children():
         c.execute(text("UPDATE demo_locations SET shift_start='10:00', shift_end='18:00' WHERE id='loc-raw-edit'"))
         _migrate_schema(c)
     row = location_row(headers, "loc-raw-edit")
-    assert row["shifts"] == [{"label": None, "shift_start": "08:00", "shift_end": "20:00"}]
+    assert windows(row) == [{"label": None, "shift_start": "08:00", "shift_end": "20:00"}]
     assert row["shift_start"] == "10:00" and row["shift_end"] == "18:00"  # stale pair, deliberately not reconciled
 
 
@@ -392,7 +397,7 @@ def test_import_preserves_shift_windows():
     assert imported.status_code == 200, imported.text
     row = location_row(headers, "loc-import-keep")
     assert row["name"] == "Import Keep Renamed"
-    assert row["shifts"] == [{"label": None, "shift_start": "06:00", "shift_end": "14:00"}]
+    assert windows(row) == [{"label": None, "shift_start": "06:00", "shift_end": "14:00"}]
 
 
 def test_disable_and_enable_preserve_windows():
@@ -410,7 +415,7 @@ def test_disable_and_enable_preserve_windows():
     assert client.delete("/api/settings/locations/loc-toggle", headers=headers).status_code == 200
     assert client.post("/api/settings/locations/loc-toggle/enable", headers=headers).status_code == 200
     row = location_row(headers, "loc-toggle")
-    assert row["shifts"] == [{"label": None, "shift_start": "06:00", "shift_end": "14:00"}]
+    assert windows(row) == [{"label": None, "shift_start": "06:00", "shift_end": "14:00"}]
     assert row["shift_start"] == "06:00" and row["shift_end"] == "14:00"
 
 

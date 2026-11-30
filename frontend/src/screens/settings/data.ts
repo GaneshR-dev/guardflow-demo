@@ -47,6 +47,7 @@ export const AUDIT_TITLES: Record<string, string> = {
   'settings.access.enable': 'User access enabled',
   'settings.access.password_reset': 'Password changed',
   'settings.profile.update': 'Profile changed',
+  'settings.attendance_rules': 'Attendance rules changed',
 };
 
 export const auditTitle = (a: AuditRow) => AUDIT_TITLES[a.action] || 'Change';

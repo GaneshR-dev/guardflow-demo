@@ -16,7 +16,23 @@ export interface LoginResponse {
 }
 
 export interface Shift {
+  // The stable shift ID. Send it back on a shift save, so links to the shift stay.
+  id?: string;
+  // The name that the admin gave. Null when the shift has no name (then the app shows `name`).
   label?: string | null;
+  // The display name from the server (issue #52): the label or the suggested name, with " 2" for a
+  // second shift with the same name. Missing on an older server (then use displayNames()).
+  name?: string;
+  shift_start: string;
+  shift_end: string;
+}
+
+// An active shift of a site, as GET /api/attendance and the check-in answer give it.
+export interface SiteShift {
+  id: string;
+  label: string | null;
+  // The display name (issue #52). Missing on an older server.
+  name?: string;
   shift_start: string;
   shift_end: string;
 }
@@ -59,6 +75,9 @@ export interface Dashboard {
   locations: DashboardLocation[];
 }
 
+// On time: the check-in is in the check-in buffer around the shift start. Late: after the buffer.
+export type Arrival = 'on_time' | 'late';
+
 export interface AttendanceRecord {
   // The attendance record ID. Empty for a guard with no record today.
   id: string | null;
@@ -71,6 +90,18 @@ export interface AttendanceRecord {
   check_out: string | null;
   // True for a guard from another site who checked in here.
   adhoc?: boolean;
+  // The shift of the record, copied at check-in. Null for a guard with no record, or an old record.
+  shift_id?: string | null;
+  shift_label?: string | null;
+  shift_start?: string | null;
+  shift_end?: string | null;
+  // The usual shift of the guard ("No fixed shift" = null).
+  default_shift_id?: string | null;
+  // Issue #46. Null for a guard with no record, an old record, or a check-in outside all shift windows.
+  arrival?: Arrival | null;
+  // The times that the client pays for, in the format of check_in and check_out.
+  billed_check_in?: string | null;
+  billed_check_out?: string | null;
 }
 
 export interface StaleOpen {
@@ -86,6 +117,11 @@ export interface AttendanceAnswer {
   summary: { checked_in: number; completed: number; not_in: number };
   rows: AttendanceRecord[];
   stale_open: StaleOpen[];
+  // The active shifts of the site, in position order. Missing on an older server.
+  shifts?: SiteShift[];
+  usual_shift_enabled?: boolean;
+  // Not in the #46 contract. The app uses it when a server sends it, else it reads the rules.
+  checkout_buffer_minutes?: number;
 }
 
 export interface LookupMatch {
@@ -102,6 +138,8 @@ export interface CheckinAnswer {
   prior_shifts?: number;
   employee_id: string;
   name: string;
+  // The shift that the server picked for the check-in.
+  shift?: SiteShift | null;
 }
 
 export interface CheckoutAnswer {
@@ -138,6 +176,7 @@ export interface Employee {
   role: string;
   location_id: string | null;
   active: number;
+  default_shift_id?: string | null;
 }
 
 export interface EmployeeImportAnswer {
@@ -175,12 +214,22 @@ export interface ReportRow {
   check_in: string | null;
   check_out: string | null;
   hours: number | null;
+  shift_id?: string | null;
+  shift_label?: string | null;
+  shift_start?: string | null;
+  shift_end?: string | null;
+  // The usual shift of the guard. A "not_in" row goes under it when the usual shift is on.
+  default_shift_id?: string | null;
+  arrival?: Arrival | null;
+  billed_check_in?: string | null;
+  billed_check_out?: string | null;
 }
 
 export interface DayReport {
   month: string;
   day: string | null;
   rows: ReportRow[];
+  usual_shift_enabled?: boolean;
 }
 
 export interface SummaryBucket {
@@ -189,6 +238,8 @@ export interface SummaryBucket {
   checked_in: number;
   not_in: number;
   avg_hours: number | null;
+  // Late check-ins (issue #46). Missing on an older server.
+  late?: number;
 }
 
 export interface SiteBucket extends SummaryBucket {
@@ -199,12 +250,35 @@ export interface SiteBucket extends SummaryBucket {
   active: number;
 }
 
+// One shift on one day of a site report. `expected` is null when the usual shift is off.
+export interface DayShift {
+  shift_id: string | null;
+  label: string | null;
+  shift_start: string | null;
+  shift_end: string | null;
+  records: number;
+  completed: number;
+  checked_in: number;
+  not_in: number;
+  expected: number | null;
+  late?: number;
+}
+
 export interface MonthSummary {
   month: string;
   location_id: string | null;
   totals: SummaryBucket;
   locations: SiteBucket[];
-  days: (SummaryBucket & { day: string })[];
+  // `shifts` comes only with a location_id.
+  days: (SummaryBucket & { day: string; shifts?: DayShift[] })[];
+  usual_shift_enabled?: boolean;
+}
+
+export interface AttendanceRules {
+  usual_shift_enabled: boolean;
+  // Minutes: 0, 15, 30, 45 or 60. Missing on an older server (then 60 and 0).
+  checkin_buffer_minutes?: number;
+  checkout_buffer_minutes?: number;
 }
 
 export interface HistoryMonth {

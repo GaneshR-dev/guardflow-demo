@@ -5,12 +5,17 @@ import { StatTile } from '@/components/StatTile';
 import { StickySearchBar } from '@/components/StickySearchBar';
 import { Button } from '@/components/ui/button';
 import { fmtDate, fmtTime, plural, shortLoc, STATUS_LABEL, todayISO } from '@/lib/format';
+import { billedText, shiftName, shiftTimes } from '@/lib/shift';
 import { TONE_TEXT } from '@/lib/tone';
 import { useScrolledPast } from '@/lib/useScrolledPast';
 import type { Location, ReportRow } from '@/types/api';
 import { GuardCard, GuardList } from '../attendance/AttendanceRow';
 import { CompactFilters } from '../attendance/CompactFilters';
 import { matchesSearch } from '../attendance/filters';
+import { nthShiftTag, shiftIcon } from '../attendance/shiftGroups';
+import { ShiftGroup } from '../attendance/ShiftGroup';
+import { reportGroups, type ReportGroup } from './dayGroups';
+import { useAttendanceRules } from '@/lib/rules';
 import { fmtHours, type DayFilter } from './data';
 
 interface Props {
@@ -21,6 +26,8 @@ interface Props {
   onStatus: (s: DayFilter) => void;
   onToday: () => void;
   onChooseSite: () => void;
+  // The usual shift rule, when the report answer has it. Else the app reads the rule.
+  usualShift?: boolean;
 }
 
 const FILTERS: { key: DayFilter; label: string; tone?: 'green' | 'grey' | 'amber' }[] = [
@@ -37,12 +44,37 @@ function rowStatus(r: ReportRow) {
   return { text: STATUS_LABEL.not_in, tone: TONE_TEXT.amber };
 }
 
+// The counts in a group header, one time each.
+function groupCounts(g: ReportGroup) {
+  const n = (k: ReportRow['status']) => g.items.filter((i) => i.row.status === k).length;
+  const out: { text: string; tone: string }[] = [];
+  if (n('checked_in')) out.push({ text: `${n('checked_in')} checked in`, tone: TONE_TEXT.green });
+  if (n('completed')) out.push({ text: `${n('completed')} checked out`, tone: TONE_TEXT.grey });
+  if (n('not_in')) out.push({ text: `${n('not_in')} not checked in`, tone: TONE_TEXT.amber });
+  return out;
+}
+
+function groupHeading(g: ReportGroup, usualShift: boolean) {
+  if (g.kind === 'available')
+    return {
+      title: 'Available',
+      icon: 'available' as const,
+      sub: usualShift ? 'No usual shift' : 'No check-in that day',
+    };
+  if (g.kind === 'none') return { title: 'No shift', icon: 'none' as const, sub: 'Records with no shift' };
+  const s = g.shift!;
+  return { title: shiftName(s), icon: shiftIcon(s.shift_start), sub: shiftTimes(s) };
+}
+
 // One day at one site. The status filter and the search work on the phone, with no new request.
 // The parent gives a new `key` for each site and date, so the search clears.
-export function DayReportView({ rows, date, site, status, onStatus, onToday, onChooseSite }: Props) {
+export function DayReportView({ rows, date, site, status, onStatus, onToday, onChooseSite, usualShift }: Props) {
   const today = todayISO();
   const [text, setText] = useState('');
   const [tilesRef, compact] = useScrolledPast<HTMLDivElement>();
+  const rules = useAttendanceRules(usualShift === undefined && rows.some((r) => r.default_shift_id));
+  // The groups that the user folded. All groups are open at the start.
+  const [folded, setFolded] = useState<Record<string, boolean>>({});
   if (!rows.length) {
     if (date === today)
       return (
@@ -86,6 +118,11 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
   const avg = hours.length ? hours.reduce((a, b) => a + b, 0) / hours.length : 0;
   // A guard can have more than one shift, so rows are entries, not guards.
   const guards = new Set(rows.map((r) => r.employee_id)).size;
+  const late = rows.filter((r) => r.arrival === 'late').length;
+  // A site with shifts: one group for each shift. The filter and the search work inside each group.
+  const usual = usualShift ?? !!rules.data?.usual_shift_enabled;
+  const groups = reportGroups(rows, usual);
+  const visible = (g: ReportGroup) => g.items.filter((i) => shown.includes(i.row));
 
   return (
     <>
@@ -118,7 +155,7 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
             ? `${plural(shown.length, 'entry', 'entries')} · ${STATUS_LABEL[status].toLowerCase()}`
             : find
               ? `${plural(shown.length, 'entry', 'entries')} found`
-              : `${plural(guards, 'guard')} · ${plural(rows.length, 'entry', 'entries')}`}
+              : `${plural(guards, 'guard')} · ${plural(rows.length, 'entry', 'entries')}${late ? ` · ${late} late` : ''}`}
         </strong>
         {status !== 'all' ? (
           <Button variant="link" className="h-11 px-0 text-blue" onClick={() => onStatus('all')}>
@@ -128,7 +165,36 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
           <span className="text-muted-foreground">Avg shift {avg.toFixed(1)} h</span>
         ) : null}
       </div>
-      {shown.length ? (
+      {shown.length && groups ? (
+        groups.map((g) => {
+          const items = visible(g);
+          if ((status !== 'all' || find) && !items.length) return null;
+          const h = groupHeading(g, usual);
+          const open = find ? true : !folded[g.key];
+          return (
+            <ShiftGroup
+              key={g.key}
+              title={h.title}
+              icon={h.icon}
+              sub={h.sub}
+              counts={groupCounts(g)}
+              open={open}
+              onToggle={() => setFolded((f) => ({ ...f, [g.key]: open }))}
+              cards={items.map(({ row: r, nth }, i) => (
+                <GuardCard
+                  key={r.employee_id + (r.check_in || i)}
+                  name={r.employee_name}
+                  id={r.employee_id}
+                  tag={nthShiftTag(nth, false)}
+                  status={rowStatus(r)}
+                  late={r.arrival === 'late'}
+                  note={billedText(r)}
+                />
+              ))}
+            />
+          );
+        })
+      ) : shown.length ? (
         <GuardList>
           {shown.map((r, i) => (
             <GuardCard
@@ -136,6 +202,8 @@ export function DayReportView({ rows, date, site, status, onStatus, onToday, onC
               name={r.employee_name}
               id={r.employee_id}
               status={rowStatus(r)}
+              late={r.arrival === 'late'}
+              note={billedText(r)}
             />
           ))}
         </GuardList>

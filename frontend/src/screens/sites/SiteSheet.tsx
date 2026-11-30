@@ -4,7 +4,7 @@ import { ErrorBanner } from '@/components/ErrorBanner';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
+import { Sheet, SheetContent, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { newShiftRow, shiftRowsBody, shiftRowsProblem, type ShiftRow } from '@/lib/shift';
 import { toast } from '@/lib/toast';
@@ -29,7 +29,11 @@ interface Props {
 export function SiteSheet(props: Props) {
   return (
     <Sheet open={props.open} onOpenChange={(o) => !o && props.onClose()}>
-      <SheetContent side="bottom" className="mx-auto max-h-[90svh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl">
+      <SheetContent
+        side="bottom"
+        aria-describedby={undefined}
+        className="mx-auto max-h-[90svh] w-full max-w-[430px] overflow-y-auto rounded-t-3xl"
+      >
         {props.open && <SiteForm key={props.site?.id ?? 'new'} {...props} />}
       </SheetContent>
     </Sheet>
@@ -87,9 +91,6 @@ function SiteForm({ site, onClose, onSaved }: Props) {
     <form onSubmit={onSubmit} className="flex flex-col gap-3.5 px-5 pb-6">
       <SheetHeader className="px-0 pt-5 pb-0">
         <SheetTitle className="text-lg font-bold text-text">{site ? 'Edit site' : 'Add a site'}</SheetTitle>
-        <SheetDescription className="text-sm text-muted-foreground">
-          {site ? `Site ID ${site.id}. The attendance history does not change.` : 'The app gives the site ID.'}
-        </SheetDescription>
       </SheetHeader>
       <ErrorBanner message={error} />
       <fieldset disabled={save.isPending} className="flex flex-col gap-3">
@@ -102,14 +103,10 @@ function SiteForm({ site, onClose, onSaved }: Props) {
             maxLength={100}
             autoComplete="off"
             placeholder="Bengaluru - HSR Layout"
-            aria-describedby="site-name-help"
             value={values.name}
             onChange={(e) => set('name')(e.target.value)}
             className={FIELD}
           />
-          <small id="site-name-help" className="text-[13px] text-muted-foreground">
-            Write the city, a dash, then the site.
-          </small>
         </div>
         <div className="flex flex-col gap-1.5">
           <Label htmlFor="site-area">Area</Label>

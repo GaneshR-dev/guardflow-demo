@@ -4,6 +4,7 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { api, friendlyError, isApiError } from '@/lib/api';
 import { nowTime, shortLoc } from '@/lib/format';
 import { hoursWorked } from '@/lib/hours';
+import { shiftName } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import type { CheckinAnswer, CheckoutAnswer } from '@/types/api';
 
@@ -43,7 +44,8 @@ export function useAttendanceActions(site: { id: string; name: string } | null, 
         setPending((p) => (p?.kind === 'checkin' ? { ...p, priorShifts: r.prior_shifts ?? 1 } : p));
         return;
       }
-      toast(`Check-in recorded · ${v.guard.name}`);
+      // "Ananya Rao checked in" with "Night shift · 8:31 pm" under it.
+      toast(`${v.guard.name} checked in`, r.shift ? `${shiftName(r.shift)} · ${nowTime()}` : nowTime());
       setPending(null);
       refresh();
     },

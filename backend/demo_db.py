@@ -7,6 +7,7 @@ import time
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from demo_shifts import as_local, nearest_shift
 from sqlalchemy import create_engine, text
 from sqlalchemy.pool import StaticPool
 
@@ -318,6 +319,10 @@ def _migrate_schema(c) -> None:
     # so repeat boots and concurrent starters (under the startup lock) apply this at most once.
     _allow_sequential_attendance(c)
     _ensure_location_shifts(c)
+    # The usual shift of a guard (issue #48). Added before the company column on a new
+    # database, so company_id stays the last column there.
+    if "default_shift_id" not in _columns(c, "demo_employees") and _columns(c, "demo_employees"):
+        c.execute(text("ALTER TABLE demo_employees ADD COLUMN default_shift_id TEXT"))
     _ensure_companies(c)
     if engine.dialect.name != "sqlite":
         # Serialize the backfill against in-flight API replacements: PUT /shifts locks the
@@ -335,6 +340,104 @@ def _migrate_schema(c) -> None:
             "AND NOT EXISTS (SELECT 1 FROM demo_location_shifts s WHERE s.location_id = l.id)"
         )
     )
+    _ensure_shift_links(c)
+    _ensure_buffer_time(c)
+
+
+def _ensure_buffer_time(c) -> None:
+    """Buffer time (issue #46). Additive and safe to repeat, on SQLite and PostgreSQL.
+
+    The company has a check-in and a check-out buffer in minutes. The shift side table keeps
+    the arrival ('on_time', 'late' or NULL) and the billed times of each record, worked out
+    with the setting at that moment, so a later setting change does not change history.
+    Old records keep NULL.
+    """
+    companies = _columns(c, "demo_companies")
+    if "checkin_buffer_minutes" not in companies:
+        c.execute(text("ALTER TABLE demo_companies ADD COLUMN checkin_buffer_minutes INTEGER NOT NULL DEFAULT 60"))
+    if "checkout_buffer_minutes" not in companies:
+        c.execute(text("ALTER TABLE demo_companies ADD COLUMN checkout_buffer_minutes INTEGER NOT NULL DEFAULT 0"))
+    shifts = _columns(c, "demo_attendance_shifts")
+    for column in ("arrival", "billed_check_in", "billed_check_out"):
+        if column not in shifts:
+            c.execute(text(f"ALTER TABLE demo_attendance_shifts ADD COLUMN {column} TEXT"))
+
+
+def _ensure_shift_links(c) -> None:
+    """Day and night shift separation (issue #48). Every step is additive and safe to repeat.
+
+    Rollback safety: the shift of each attendance record is in a side table, not in new
+    demo_attendance columns, because older code inserts attendance rows by position. The
+    new columns on the other tables are nullable or have a default, and older code names
+    its columns in every INSERT into those tables.
+    """
+    if "active" not in _columns(c, "demo_location_shifts"):
+        c.execute(text("ALTER TABLE demo_location_shifts ADD COLUMN active INTEGER NOT NULL DEFAULT 1"))
+    if "usual_shift_enabled" not in _columns(c, "demo_companies"):
+        c.execute(text("ALTER TABLE demo_companies ADD COLUMN usual_shift_enabled INTEGER NOT NULL DEFAULT 0"))
+    if not _columns(c, "demo_attendance_shifts"):
+        # One row for each attendance record that has a shift, with a copy of the shift name
+        # and times at check-in. A record with no row here has no shift ("No shift").
+        c.execute(
+            text(
+                "CREATE TABLE IF NOT EXISTS demo_attendance_shifts (attendance_id TEXT PRIMARY KEY, "
+                "shift_id TEXT NOT NULL, shift_label TEXT, shift_start TEXT NOT NULL, shift_end TEXT NOT NULL)"
+            )
+        )
+        c.execute(text("CREATE INDEX IF NOT EXISTS demo_attendance_shifts_shift ON demo_attendance_shifts (shift_id)"))
+        # Only when the table is new: a later boot must not give old records a shift that
+        # an admin added afterwards.
+        backfill_attendance_shifts(c)
+
+
+def backfill_attendance_shifts(c) -> int:
+    """Give each record with a check-in and no shift the nearest shift of its site, as
+    shift_window() does. A site with no shifts gives no shift. Returns the rows added."""
+    if not _columns(c, "demo_attendance"):
+        return 0
+    by_location: dict = {}
+    for row in c.execute(
+        text(
+            "SELECT id,location_id,label,shift_start,shift_end FROM demo_location_shifts "
+            "WHERE active=1 ORDER BY location_id,position"
+        )
+    ).mappings():
+        by_location.setdefault(row["location_id"], []).append(dict(row))
+    if not by_location:
+        return 0
+    params = []
+    for row in c.execute(
+        text(
+            "SELECT a.id,a.location_id,a.check_in FROM demo_attendance a WHERE a.check_in IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM demo_attendance_shifts s WHERE s.attendance_id=a.id)"
+        )
+    ).mappings():
+        shifts = by_location.get(row["location_id"])
+        if not shifts:
+            continue
+        try:
+            at = as_local(row["check_in"], LOCAL_TZ)
+        except (ValueError, TypeError):
+            continue  # an unreadable stored time gets no shift; the record itself is not changed
+        shift = nearest_shift(shifts, at)[0]
+        params.append(
+            {
+                "id": row["id"],
+                "shift": shift["id"],
+                "label": shift["label"],
+                "start": shift["shift_start"],
+                "end": shift["shift_end"],
+            }
+        )
+    if params:
+        c.execute(
+            text(
+                "INSERT INTO demo_attendance_shifts (attendance_id,shift_id,shift_label,shift_start,shift_end) "
+                "VALUES (:id,:shift,:label,:start,:end)"
+            ),
+            params,
+        )
+    return len(params)
 
 
 def _allow_sequential_attendance(c) -> None:

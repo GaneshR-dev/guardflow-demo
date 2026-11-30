@@ -2,6 +2,7 @@
 
 import os
 import sys
+from contextlib import contextmanager
 from datetime import date, datetime, timedelta
 
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
@@ -10,8 +11,38 @@ from demo_app import app, local_today
 from demo_db import engine
 from fastapi.testclient import TestClient
 from shift_helpers import temporary_shifts
+from sqlalchemy import text
 
 client = TestClient(app)
+
+
+@contextmanager
+def without_shift_copy(attendance_id):
+    """Hide the saved shift copy of one record, so an edit uses the site shift. Puts it back after."""
+    with engine.begin() as c:
+        saved = [
+            dict(r)
+            for r in c.execute(
+                text("SELECT * FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id}
+            ).mappings()
+        ]
+        c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id})
+    try:
+        yield
+    finally:
+        with engine.begin() as c:
+            c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id})
+            for row in saved:
+                c.execute(
+                    text(
+                        "INSERT INTO demo_attendance_shifts ("
+                        + ",".join(row)
+                        + ") VALUES ("
+                        + ",".join(":" + k for k in row)
+                        + ")"
+                    ),
+                    row,
+                )
 
 
 def auth(username="admin.demo", password="demo123"):
@@ -280,6 +311,7 @@ def test_sqlite_migration_preserves_existing_data(tmp_path, monkeypatch):
                 "role": "Guard",
                 "location_id": "loc-hsr",
                 "active": 1,
+                "default_shift_id": None,
                 "company_id": "company-1",
             }
         ]
@@ -308,19 +340,20 @@ def test_admin_time_edit_supports_next_day_checkout():
         attendance = client.get("/api/attendance?location_id=loc-hsr", headers=headers).json()
         target = next(row for row in attendance["rows"] if row["status"] == "checked_in")
         next_day = (date.fromisoformat(today) + timedelta(days=1)).isoformat()
-        edited = client.patch(
-            "/api/attendance/times",
-            headers=headers,
-            json={
-                "employee_id": target["employee_id"],
-                "location_id": "loc-hsr",
-                "day": today,
-                "check_in": "22:00",
-                "check_out": "06:00",
-                "check_out_day": next_day,
-                "reason": "test correction",
-            },
-        )
+        with without_shift_copy(target["id"]):
+            edited = client.patch(
+                "/api/attendance/times",
+                headers=headers,
+                json={
+                    "employee_id": target["employee_id"],
+                    "location_id": "loc-hsr",
+                    "day": today,
+                    "check_in": "22:00",
+                    "check_out": "06:00",
+                    "check_out_day": next_day,
+                    "reason": "test correction",
+                },
+            )
         assert edited.status_code == 200
         body = edited.json()
         assert body["status"] == "completed" and body["check_out_day"] == next_day

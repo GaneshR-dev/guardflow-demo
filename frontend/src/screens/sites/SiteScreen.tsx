@@ -1,7 +1,7 @@
 import { useMutation } from '@tanstack/react-query';
 import { Clock, MapPin, Pencil, Users } from 'lucide-react';
 import { useState } from 'react';
-import { Link, useParams } from 'react-router';
+import { Link, useParams, useSearchParams } from 'react-router';
 import { uiRole, useSession } from '@/auth/session';
 import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
@@ -12,14 +12,14 @@ import { Button } from '@/components/ui/button';
 import { Page } from '@/layout/AppShell';
 import { api } from '@/lib/api';
 import { fmtShift, locCity, locationShifts, plural, shortLoc } from '@/lib/format';
-import { endsNextDay } from '@/lib/shift';
+import { endsNextDay, withNames } from '@/lib/shift';
 import { toast } from '@/lib/toast';
 import { SettingsRow } from '../settings/SettingsRow';
 import { errorText, useRefreshSites, useSites } from './data';
 import { ShiftSheet } from './ShiftSheet';
 import { SiteSheet } from './SiteSheet';
 
-// One site: its shifts, a link to its guards, and "Mark attendance here". Admins edit the name,
+// One site: its shifts, a link to its guards, and "Mark attendance". Admins edit the name,
 // the area and the shifts, and disable or enable the site. The site comes from the sites list,
 // so the screen does not load it again.
 export function SiteScreen() {
@@ -28,7 +28,9 @@ export function SiteScreen() {
   const sites = useSites();
   const refresh = useRefreshSites();
   const [editing, setEditing] = useState(false);
-  const [editingShifts, setEditingShifts] = useState(false);
+  // `?shifts=1` opens the shift sheet at once (the "Add shifts" link on Attendance).
+  const [params, setParams] = useSearchParams();
+  const [editingShifts, setEditingShifts] = useState(() => admin && params.get('shifts') === '1');
   const [confirming, setConfirming] = useState(false);
   const site = sites.data?.find((l) => l.id === id);
 
@@ -73,7 +75,7 @@ export function SiteScreen() {
     );
 
   const off = !site.active;
-  const shifts = locationShifts(site);
+  const shifts = withNames(locationShifts(site));
   const place = [locCity(site.name), site.area].filter(Boolean).join(' · ');
   const disabledGuards = Number(site.disabled_count || 0);
 
@@ -124,9 +126,7 @@ export function SiteScreen() {
           <ul className="flex flex-col gap-1.5">
             {shifts.map((s) => (
               <li key={`${s.shift_start}-${s.shift_end}`} className="text-[15px]">
-                <span className="font-semibold">
-                  {fmtShift(s.shift_start)} – {fmtShift(s.shift_end)}
-                </span>{' '}
+                <span className="font-semibold">{s.name}</span> · {fmtShift(s.shift_start)} – {fmtShift(s.shift_end)}{' '}
                 <span className="text-muted-foreground">
                   IST{endsNextDay(s.shift_start, s.shift_end) ? ' · Ends the next day' : ''}
                 </span>
@@ -152,7 +152,7 @@ export function SiteScreen() {
         <p className="mt-4 text-sm text-muted-foreground">Enable this site to mark attendance here again.</p>
       ) : (
         <Button asChild className="mt-4 h-12 w-full">
-          <Link to={`/attendance?location=${encodeURIComponent(site.id)}`}>Mark attendance here</Link>
+          <Link to={`/attendance?location=${encodeURIComponent(site.id)}`}>Mark attendance</Link>
         </Button>
       )}
 
@@ -184,7 +184,15 @@ export function SiteScreen() {
       {admin && (
         <>
           <SiteSheet open={editing} site={site} onClose={() => setEditing(false)} onSaved={refresh} />
-          <ShiftSheet open={editingShifts} site={site} onClose={() => setEditingShifts(false)} onSaved={refresh} />
+          <ShiftSheet
+            open={editingShifts}
+            site={site}
+            onClose={() => {
+              setEditingShifts(false);
+              if (params.has('shifts')) setParams({}, { replace: true });
+            }}
+            onSaved={refresh}
+          />
           <ConfirmDialog
             open={confirming}
             onOpenChange={(o) => !toggle.isPending && setConfirming(o)}

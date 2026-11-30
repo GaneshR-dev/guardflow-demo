@@ -5,6 +5,7 @@ Each test builds its own employees/locations so it does not depend on test order
 
 import os
 import sys
+from contextlib import contextmanager
 from datetime import timedelta
 
 os.environ["DATABASE_URL"] = "sqlite:///:memory:"
@@ -17,6 +18,36 @@ from shift_helpers import temporary_shifts
 from sqlalchemy import text
 
 client = TestClient(app)
+
+
+@contextmanager
+def without_shift_copy(attendance_id):
+    """Hide the saved shift copy of one record, so an edit uses the site shift. Puts it back after."""
+    with engine.begin() as c:
+        saved = [
+            dict(r)
+            for r in c.execute(
+                text("SELECT * FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id}
+            ).mappings()
+        ]
+        c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id})
+    try:
+        yield
+    finally:
+        with engine.begin() as c:
+            c.execute(text("DELETE FROM demo_attendance_shifts WHERE attendance_id=:id"), {"id": attendance_id})
+            for row in saved:
+                c.execute(
+                    text(
+                        "INSERT INTO demo_attendance_shifts ("
+                        + ",".join(row)
+                        + ") VALUES ("
+                        + ",".join(":" + k for k in row)
+                        + ")"
+                    ),
+                    row,
+                )
+
 
 # Each test removes the rows it added (fixture below), so exact-count assertions in the
 # older shared-database tests keep passing.
@@ -206,7 +237,7 @@ def test_time_edit_requires_reason_and_caps_shift_length():
     assert blocked.json()["detail"] == "Check-out must be at or before the shift end (6:00 pm)."
     # A site with no shift has no limit: a six-day span is allowed with a reason and flagged
     # for review in the audit.
-    with temporary_shifts(engine, "loc-hsr", []):
+    with temporary_shifts(engine, "loc-hsr", []), without_shift_copy(target["id"]):
         long_edit = client.patch("/api/attendance/times", headers=headers, json=six_days)
     assert long_edit.status_code == 200
     assert long_edit.json()["long_shift"] is True

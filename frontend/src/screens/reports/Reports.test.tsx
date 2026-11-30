@@ -183,6 +183,9 @@ describe('Day', () => {
     unmount();
     reply('GET /api/reports/monthly', { status: 500, body: { detail: 'x' } }, { status: 200, body: DAY });
     show('/reports?date=2026-11-16');
+    const alert = await screen.findByRole('alert');
+    expect(within(alert).getByRole('heading')).toHaveTextContent('Something went wrong');
+    expect(alert).toHaveTextContent('Please try again.');
     await userEvent.click(await screen.findByRole('button', { name: 'Try again' }));
     await screen.findByText('Anil');
     expect(lastUrl('GET /api/reports/monthly')).toContain('day=2026-11-16');
@@ -246,5 +249,188 @@ describe('History and Excel', () => {
     await userEvent.click(excel);
     expect(await screen.findByRole('alert')).toHaveTextContent('Could not download the Excel file.');
     expect(lastUrl('GET /api/reports/export.xlsx')).toContain('day=2026-11-17');
+  });
+});
+
+describe('Reports by shift', () => {
+  const DAY_S = { shift_id: 's-day', shift_label: 'Day shift', shift_start: '08:00', shift_end: '20:00' };
+  const NIGHT_S = { shift_id: 's-night', shift_label: 'Night shift', shift_start: '20:00', shift_end: '08:00' };
+  const inShift = (id: string, name: string, status: string, s: object, checkIn: string) => ({
+    ...row(id, name, status, status === 'completed' ? 12 : null),
+    ...s,
+    check_in: checkIn,
+  });
+  const BY_SHIFT = {
+    ...DAY,
+    rows: [
+      inShift('EMP1', 'Kiran S', 'completed', NIGHT_S, '2026-11-17T14:35:00Z'),
+      inShift('EMP1', 'Kiran S', 'completed', DAY_S, '2026-11-17T02:32:00Z'),
+      ...['Arjun', 'Bala', 'Chitra', 'Dev', 'Esha'].map((n, i) =>
+        inShift(`EMP${10 + i}`, n, 'completed', DAY_S, '2026-11-17T02:40:00Z'),
+      ),
+      { ...row('EMP9', 'Manoj T', 'not_in'), shift_id: null },
+      { ...row('EMP8', 'Old Record', 'completed', 9), shift_id: null },
+    ],
+  };
+
+  test('Day: one group for each shift in time order, then Available and No shift; show more and less', async () => {
+    reply('GET /api/reports/monthly', { status: 200, body: BY_SHIFT });
+    show();
+    await screen.findByText('Arjun');
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Day shift',
+      'Night shift',
+      'Available',
+      'No shift',
+    ]);
+    const day = screen.getByRole('region', { name: 'Day shift' });
+    expect(within(day).getByRole('button', { name: /^Day shift/ })).toHaveTextContent('6 checked out');
+    expect(within(day).getAllByRole('listitem')).toHaveLength(4);
+    await userEvent.click(within(day).getByRole('button', { name: 'Show 2 more' }));
+    expect(within(day).getAllByRole('listitem')).toHaveLength(6);
+    expect(within(day).getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+    // Kiran's night entry is the second entry of the day.
+    expect(within(screen.getByRole('region', { name: 'Night shift' })).getByText('2nd shift')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'Available' })).getByText('Manoj T')).toBeInTheDocument();
+    expect(within(screen.getByRole('region', { name: 'No shift' })).getByText('Old Record')).toBeInTheDocument();
+    // The status filter works inside each group.
+    await userEvent.click(screen.getByRole('button', { name: /1 Not checked in/ }));
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual(['Available']);
+  });
+
+  test('Day: an old entry with no shift name gets the suggested name (#52); the times show under it', async () => {
+    reply('GET /api/reports/monthly', {
+      status: 200,
+      body: {
+        ...DAY,
+        rows: [
+          inShift('EMP1', 'Kiran S', 'completed', { ...NIGHT_S, shift_label: null }, '2026-11-17T14:35:00Z'),
+          inShift('EMP2', 'Arjun', 'completed', DAY_S, '2026-11-17T02:40:00Z'),
+        ],
+      },
+    });
+    show();
+    await screen.findByText('Kiran S');
+    expect(screen.getAllByRole('region').map((r) => r.getAttribute('aria-label'))).toEqual([
+      'Day shift',
+      'Night shift',
+    ]);
+    const night = screen.getByRole('region', { name: 'Night shift' });
+    expect(within(night).getByRole('button', { name: /^Night shift/ })).toHaveTextContent('8:00 pm – 8:00 am');
+  });
+
+  test('Day, usual shift on: a guard with no entry goes under the usual shift; else Available', async () => {
+    const rows = [
+      ...BY_SHIFT.rows,
+      { ...row('EMP7', 'Usha N', 'not_in'), shift_id: null, default_shift_id: 's-night' },
+      { ...row('EMP6', 'Tara K', 'not_in'), shift_id: null, default_shift_id: 's-gone' },
+    ];
+    reply('GET /api/reports/monthly', { status: 200, body: { ...BY_SHIFT, rows, usual_shift_enabled: true } });
+    const { unmount } = show();
+    const night = await screen.findByRole('region', { name: 'Night shift' });
+    expect(within(night).getByText('Usha N')).toBeInTheDocument();
+    expect(within(night).getByRole('button', { name: /^Night shift/ })).toHaveTextContent('1 not checked in');
+    const available = screen.getByRole('region', { name: 'Available' });
+    expect(within(available).getByText('Tara K')).toBeInTheDocument();
+    expect(within(available).getByRole('button', { name: /^Available/ })).toHaveTextContent('No usual shift');
+    expect(within(available).queryByText('Usha N')).not.toBeInTheDocument();
+    unmount();
+    // Usual shift off: the guard is Available.
+    reply('GET /api/reports/monthly', { status: 200, body: { ...BY_SHIFT, rows, usual_shift_enabled: false } });
+    show();
+    const off = await screen.findByRole('region', { name: 'Available' });
+    expect(within(off).getByText('Usha N')).toBeInTheDocument();
+    expect(within(off).getByRole('button', { name: /^Available/ })).toHaveTextContent('No check-in that day');
+  });
+
+  test('site detail: a result chip and one line for each shift; a bar only with "expected"', async () => {
+    const shift = (
+      id: string,
+      label: string,
+      start: string,
+      end: string,
+      completed: number,
+      expected: number | null,
+    ) => ({
+      shift_id: id,
+      label,
+      shift_start: start,
+      shift_end: end,
+      records: completed,
+      completed,
+      checked_in: 0,
+      not_in: expected === null ? 0 : Math.max(0, expected - completed),
+      expected,
+    });
+    const days = [
+      {
+        ...bucket(18, 18),
+        not_in: 2,
+        day: '2026-11-16',
+        shifts: [
+          shift('s-day', 'Day shift', '08:00', '20:00', 10, 10),
+          shift('s-night', 'Night shift', '20:00', '08:00', 8, 10),
+        ],
+      },
+      { ...bucket(10, 10), day: '2026-11-15', shifts: [shift('s-day', 'Day shift', '08:00', '20:00', 10, null)] },
+      ...Array.from({ length: 7 }, (_, i) => ({ ...bucket(1, 1), day: `2026-11-0${i + 1}`, shifts: [] })),
+    ];
+    reply('GET /api/reports/summary', { status: 200, body: { ...DETAIL, days, usual_shift_enabled: true } });
+    show('/reports/sites/loc-hsr?month=2026-11');
+    const first = await screen.findByRole('button', { name: /Mon 16 Nov/ });
+    expect(within(first).getByText('2 not checked in')).toHaveClass('text-amber-text');
+    expect(first).toHaveTextContent('Night shift8:00 pm – 8:00 am8 of 10');
+    expect(first).toHaveTextContent('Day shift8:00 am – 8:00 pm10 of 10');
+    const second = screen.getByRole('button', { name: /Sun 15 Nov/ });
+    expect(within(second).getByText('All checked out')).toHaveClass('text-green-text');
+    expect(second).toHaveTextContent('10 checked out');
+    expect(second).not.toHaveTextContent(' of ');
+    // 9 days: the first 7 show.
+    await userEvent.click(screen.getByRole('button', { name: 'Show 2 more days' }));
+    expect(screen.getByRole('button', { name: 'Show less' })).toBeInTheDocument();
+  });
+});
+
+describe('Buffer time (#46)', () => {
+  test('Day: a "Late" tag, a billed line when the billed times differ, and "· N late"', async () => {
+    reply('GET /api/reports/monthly', {
+      status: 200,
+      body: {
+        ...DAY,
+        rows: [
+          row('EMP1', 'Anil', 'not_in'),
+          // On time: checked in 9:04 am, billed from the shift start 9:00 am.
+          {
+            ...row('EMP2', 'Meena', 'completed', 9),
+            arrival: 'on_time',
+            billed_check_in: '2026-11-17T03:30:00Z',
+            billed_check_out: '2026-11-17T12:30:00Z',
+          },
+          // Late, billed times the same as the real times.
+          {
+            ...row('EMP3', 'Suresh', 'checked_in'),
+            arrival: 'late',
+            billed_check_in: '2026-11-17T03:34:00Z',
+            billed_check_out: null,
+          },
+        ],
+      },
+    });
+    show();
+    expect(await screen.findByText('3 guards · 3 entries · 1 late')).toBeInTheDocument();
+    const meena = screen.getByText('Meena').closest('li')!;
+    expect(within(meena).getByText('9:04 am – 6:02 pm · 9.0 h')).toBeInTheDocument();
+    expect(within(meena).getByText('Billed 9:00 am – 6:00 pm')).toBeInTheDocument();
+    expect(within(meena).queryByText('Late')).not.toBeInTheDocument();
+    const suresh = screen.getByText('Suresh').closest('li')!;
+    expect(within(suresh).getByText('Late')).toHaveClass('text-amber-text');
+    expect(within(suresh).queryByText(/Billed/)).not.toBeInTheDocument();
+  });
+
+  test('Day: an older server with no buffer fields shows no tag and no billed line', async () => {
+    show();
+    expect(await screen.findByText('3 guards · 3 entries')).toBeInTheDocument();
+    expect(screen.queryByText('Late')).not.toBeInTheDocument();
+    expect(screen.queryByText(/Billed/)).not.toBeInTheDocument();
   });
 });

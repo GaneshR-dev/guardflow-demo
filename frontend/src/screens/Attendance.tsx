@@ -13,7 +13,7 @@ import { StickySearchBar } from '@/components/StickySearchBar';
 import { Button } from '@/components/ui/button';
 import { Page } from '@/layout/AppShell';
 import { api, ApiError, friendlyError, isApiError } from '@/lib/api';
-import { fmtShortDay, fmtTime, shortLoc, todayISO } from '@/lib/format';
+import { fmtShortDay, fmtTime, istNow, shortLoc, todayISO } from '@/lib/format';
 import { oneRowEach, openRecord } from '@/lib/hours';
 import { useScrolledPast } from '@/lib/useScrolledPast';
 import type { AttendanceAnswer, AttendanceRecord, Location, LookupMatch } from '@/types/api';
@@ -24,6 +24,8 @@ import { statusOf } from './attendance/status';
 import { filterRows, matchesSearch, type StatusFilter } from './attendance/filters';
 import { StatusTiles } from './attendance/StatusTiles';
 import { useAttendanceActions } from './attendance/useAttendanceActions';
+import { filterItems, minutesInto, nthShiftTag, shiftSections, type SectionItem } from './attendance/shiftGroups';
+import { ShiftSections } from './attendance/ShiftSections';
 
 const FILTERS: StatusFilter[] = ['all', 'not_in', 'checked_in', 'completed'];
 
@@ -41,6 +43,16 @@ function useDebounced<T>(value: T, ms: number) {
     return () => clearTimeout(t);
   }, [value, ms]);
   return v;
+}
+
+// The IST wall clock, new each minute, so the running shift changes on time.
+function useNow() {
+  const [now, setNow] = useState(istNow);
+  useEffect(() => {
+    const t = setInterval(() => setNow(istNow()), 60_000);
+    return () => clearInterval(t);
+  }, []);
+  return now;
 }
 
 // Search for guards at other sites. A 404 means "no match", not an error.
@@ -68,8 +80,13 @@ export function Attendance() {
   const q = useDebounced(text.trim(), 300);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  // The usual shift that "Add guards" in an empty shift section gives the guard sheet (#53).
+  const [addShift, setAddShift] = useState('');
   const [editing, setEditing] = useState<AttendanceRecord | null>(null);
   const [blocked, setBlocked] = useState<unknown>(null);
+  // The shift lists that the user folded or opened, by shift ID. A new load keeps them.
+  const [folds, setFolds] = useState<Record<string, boolean>>({});
+  const now = useNow();
 
   const setParam = (key: string, value: string) =>
     setParams(
@@ -105,6 +122,7 @@ export function Attendance() {
   const wanted = params.get('location');
   const site = wanted ? active.find((l) => l.id === wanted) || null : active[0] || null;
 
+  // `by_shift=1`: one row for each record (a guard with two shifts has two rows), with the shift.
   // Load each site one time. The filters and the search work on the phone, with no new request.
   // The data is fresh for 30 seconds; after that, coming back to the app loads it again (other
   // supervisors can mark attendance at the same time). Each action loads it again too.
@@ -114,7 +132,9 @@ export function Attendance() {
     staleTime: 30_000,
     refetchOnWindowFocus: true,
     queryFn: () =>
-      api<AttendanceAnswer>('/api/attendance?' + new URLSearchParams({ location_id: site!.id, day: todayISO() })),
+      api<AttendanceAnswer>(
+        '/api/attendance?' + new URLSearchParams({ location_id: site!.id, day: todayISO(), by_shift: '1' }),
+      ),
   });
   // The list filters at once on each key. The URL and the search at other sites wait 300 ms.
   const find = text.trim();
@@ -189,6 +209,18 @@ export function Attendance() {
     const data = list.data;
     const siteRows = data ? oneRowEach(data.rows) : [];
     const rows = filterRows(siteRows, status, find);
+    // A site with shifts shows one list for each shift. An older server sends no `shifts`.
+    const shifts = data?.shifts;
+    const usualShift = !!data?.usual_shift_enabled;
+    const sections =
+      data && shifts?.length
+        ? shiftSections({ rows: data.rows, shifts, usualShift, now: minutesInto(data.day, now) })
+        : null;
+    // With no filter and no search, the shift sections show also when all are empty: each empty
+    // shift then shows "No guards in this shift yet." (#53).
+    const hasMatch = (status === 'all' && !find) || !!sections?.some((x) => filterItems(x.items, status, find).length);
+    // The guards with an open check-in today. A checked-out card of such a guard has no "Check in".
+    const atWork = new Set((data?.rows || []).filter((r) => r.status === 'checked_in').map((r) => r.employee_id));
     const stale = (data?.stale_open || []).filter(
       (r) => (status === 'all' || status === 'checked_in') && matchesSearch(r, find),
     );
@@ -216,6 +248,40 @@ export function Attendance() {
           Check in
         </RowButton>
       );
+    const sectionCard = ({ row: r, upcoming, nth }: SectionItem) => (
+      <GuardCard
+        key={(r.id ?? 'none') + r.employee_id}
+        name={r.name}
+        id={r.employee_id}
+        adhoc={r.adhoc}
+        tag={nthShiftTag(nth)}
+        late={r.arrival === 'late'}
+        status={
+          upcoming
+            ? {
+                // The header already shows the start time.
+                text: 'Not started',
+                tone: 'text-muted-foreground',
+                hollow: true,
+              }
+            : statusOf(r)
+        }
+        edit={editFor(r)}
+        action={
+          r.status === 'completed' && atWork.has(r.employee_id) ? undefined : upcoming ? (
+            <RowButton
+              outline
+              guard={r.name}
+              onClick={() => askCheckin({ id: r.employee_id, name: r.name }, !!r.adhoc)}
+            >
+              Check in
+            </RowButton>
+          ) : (
+            actionFor(r)
+          )
+        }
+      />
+    );
     body = (
       <>
         <StatusTiles ref={tilesRef} value={status} counts={data?.summary} disabled={!data} onChange={setStatus} />
@@ -246,6 +312,7 @@ export function Attendance() {
           <ScreenError
             error={list.error}
             atLocation
+            plain
             what="the attendance"
             onRetry={() => list.refetch()}
             onChooseLocation={() => setSheetOpen(true)}
@@ -253,11 +320,8 @@ export function Attendance() {
         ) : (
           <>
             {stale.length > 0 && (
-              <section aria-label="Open from earlier days" className="mt-3">
-                <h2 className="mb-1 text-base font-bold">Open from earlier days</h2>
-                <p className="mb-2.5 text-[13px] text-muted-foreground">
-                  These check-ins were not closed. Check out each guard. An admin can then correct the times.
-                </p>
+              <section aria-label="Missed check-out" className="mt-3">
+                <h2 className="mb-2.5 text-base font-bold">Missed check-out</h2>
                 <GuardList>
                   {stale.map((r) => (
                     <GuardCard
@@ -282,52 +346,89 @@ export function Attendance() {
               </section>
             )}
 
-            <section aria-label="Guards at this site" className="mt-3">
-              {stale.length > 0 && rows.length > 0 && <h2 className="mb-2.5 text-base font-bold">Today</h2>}
-              {rows.length ? (
-                <GuardList>
-                  {rows.map((r) => (
-                    <GuardCard
-                      key={r.employee_id}
-                      name={r.name}
-                      id={r.employee_id}
-                      adhoc={r.adhoc}
-                      status={statusOf(r)}
-                      edit={editFor(r)}
-                      action={actionFor(r)}
-                    />
-                  ))}
-                </GuardList>
-              ) : find ? (
-                <EmptyState icon={<Search />} title={`No guards match "${find}"`} text="Check the name or guard ID.">
-                  {/* Simple text and a link, not a box (the collaborator's choice). */}
-                  <p className="text-[13px] text-muted-foreground">
-                    Can't find a guard?{' '}
-                    {admin ? `Add a new guard to ${shortLoc(site.name)}.` : 'Ask an admin to add the guard.'}
-                  </p>
-                  {admin && (
-                    <Button variant="link" className="h-11 gap-1.5 px-0 text-blue" onClick={() => setAddOpen(true)}>
-                      <UserPlus className="size-[18px]" aria-hidden="true" />
-                      Add a guard
-                    </Button>
-                  )}
-                </EmptyState>
-              ) : (
-                <EmptyState
-                  icon={<Search />}
-                  title={EMPTY[status]}
-                  text={
-                    status === 'all' ? 'Guards that join this site show here.' : 'Show all guards to see the full list.'
-                  }
-                >
-                  {status !== 'all' && (
-                    <Button variant="outline" className="h-12 px-[22px]" onClick={() => setStatus('all')}>
-                      Show all
-                    </Button>
-                  )}
-                </EmptyState>
-              )}
-            </section>
+            {shifts && !shifts.length && (
+              <p className="mt-3 flex min-h-11 flex-wrap items-center gap-x-2 rounded-2xl border bg-card px-4 py-2 text-sm text-muted-foreground">
+                No shifts at this site yet.
+                {admin && (
+                  <Link
+                    to={`/locations/${encodeURIComponent(site.id)}?shifts=1`}
+                    className="tap-icon -my-1 inline-flex h-11 items-center rounded-lg px-1 font-semibold text-blue"
+                  >
+                    Add shifts
+                  </Link>
+                )}
+              </p>
+            )}
+
+            {sections && hasMatch ? (
+              <ShiftSections
+                sections={sections}
+                usualShift={usualShift}
+                status={status}
+                find={find}
+                folds={folds}
+                onFold={(k, open) => setFolds((f) => ({ ...f, [k]: open }))}
+                card={sectionCard}
+                onAddGuards={
+                  admin
+                    ? (shiftId) => {
+                        setAddShift(shiftId);
+                        setAddOpen(true);
+                      }
+                    : undefined
+                }
+              />
+            ) : (
+              <section aria-label="Guards at this site" className="mt-3">
+                {stale.length > 0 && rows.length > 0 && <h2 className="mb-2.5 text-base font-bold">Today</h2>}
+                {rows.length && !sections ? (
+                  <GuardList>
+                    {rows.map((r) => (
+                      <GuardCard
+                        key={r.employee_id}
+                        name={r.name}
+                        id={r.employee_id}
+                        adhoc={r.adhoc}
+                        status={statusOf(r)}
+                        late={r.arrival === 'late'}
+                        edit={editFor(r)}
+                        action={actionFor(r)}
+                      />
+                    ))}
+                  </GuardList>
+                ) : find ? (
+                  <EmptyState icon={<Search />} title={`No guards match "${find}"`} text="Check the name or guard ID.">
+                    {/* Simple text and a link, not a box (the collaborator's choice). */}
+                    <p className="text-[13px] text-muted-foreground">
+                      Can't find a guard?{' '}
+                      {admin ? `Add a new guard to ${shortLoc(site.name)}.` : 'Ask an admin to add the guard.'}
+                    </p>
+                    {admin && (
+                      <Button variant="link" className="h-11 gap-1.5 px-0 text-blue" onClick={() => setAddOpen(true)}>
+                        <UserPlus className="size-[18px]" aria-hidden="true" />
+                        Add a guard
+                      </Button>
+                    )}
+                  </EmptyState>
+                ) : (
+                  <EmptyState
+                    icon={<Search />}
+                    title={EMPTY[status]}
+                    text={
+                      status === 'all'
+                        ? 'Guards that join this site show here.'
+                        : 'Show all guards to see the full list.'
+                    }
+                  >
+                    {status !== 'all' && (
+                      <Button variant="outline" className="h-12 px-[22px]" onClick={() => setStatus('all')}>
+                        Show all
+                      </Button>
+                    )}
+                  </EmptyState>
+                )}
+              </section>
+            )}
 
             {/* Show this section only when another site has a match, or the search failed. */}
             {q.length >= 2 && (matches.length > 0 || others.isError) ? (
@@ -410,13 +511,18 @@ export function Attendance() {
             record={editing}
             site={site}
             day={list.data?.day || ''}
+            checkoutBuffer={list.data?.checkout_buffer_minutes}
             onClose={() => setEditing(null)}
             onSaved={() => queryClient.invalidateQueries({ queryKey: ['attendance'] })}
           />
           <GuardSheet
             open={addOpen}
-            site={{ id: site.id, name: shortLoc(site.name) }}
-            onClose={() => setAddOpen(false)}
+            site={{ id: site.id, name: shortLoc(site.name), shifts: list.data?.shifts ?? site.shifts }}
+            defaultShift={addShift}
+            onClose={() => {
+              setAddOpen(false);
+              setAddShift('');
+            }}
             onSaved={() => {
               queryClient.invalidateQueries({ queryKey: ['employees'] });
               queryClient.invalidateQueries({ queryKey: ['attendance'] });

@@ -5,7 +5,7 @@ import { Link } from 'react-router';
 import { uiRole, useSession } from '@/auth/session';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { LoadingRows } from '@/components/LoadingRows';
-import { PasswordInput } from '@/components/PasswordInput';
+import { NewPasswordFields } from '@/components/NewPasswordFields';
 import { ScreenError } from '@/components/ScreenError';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -13,6 +13,7 @@ import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Page } from '@/layout/AppShell';
 import { api, friendlyError, isApiError } from '@/lib/api';
+import { passwordsMatch } from '@/lib/password';
 import { initials } from '@/lib/format';
 import { toast } from '@/lib/toast';
 import { cn } from '@/lib/utils';
@@ -137,7 +138,7 @@ function AddSupervisorSheet({ open, d, onClose }: { open: boolean; d: SettingsAn
 
 function AddSupervisorForm({ d, onClose }: { d: SettingsAnswer; onClose: () => void }) {
   const queryClient = useQueryClient();
-  const [v, setV] = useState({ id: '', name: '', password: '' });
+  const [v, setV] = useState({ id: '', name: '', password: '', confirm: '' });
   const [sites, setSites] = useState<string[]>([]);
   const once = useSingleSubmit({ closesOnSuccess: true });
   const add = useMutation({
@@ -158,9 +159,10 @@ function AddSupervisorForm({ d, onClose }: { d: SettingsAnswer; onClose: () => v
       onClose();
     },
   });
+  const blocked = add.isPending || !passwordsMatch(v.password, v.confirm);
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    once(() => add.mutateAsync());
+    if (!blocked) once(() => add.mutateAsync());
   };
   const error = add.error && friendlyError(isApiError(add.error) ? add.error.status : 0, add.error.message);
   return (
@@ -202,20 +204,15 @@ function AddSupervisorForm({ d, onClose }: { d: SettingsAnswer; onClose: () => v
             className={FIELD}
           />
         </div>
-        <div className="flex flex-col gap-1.5">
-          <Label htmlFor="as-pw">Password</Label>
-          <PasswordInput
-            id="as-pw"
-            required
-            minLength={8}
-            maxLength={100}
-            autoComplete="new-password"
-            placeholder="At least 8 characters"
-            value={v.password}
-            onChange={(e) => setV({ ...v, password: e.target.value })}
-            className={FIELD}
-          />
-        </div>
+        <NewPasswordFields
+          id="as-pw"
+          label="Password"
+          password={v.password}
+          confirm={v.confirm}
+          onPassword={(password) => setV({ ...v, password })}
+          onConfirm={(confirm) => setV({ ...v, confirm })}
+          className={FIELD}
+        />
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-medium">Sites</span>
           <SiteChecklist sites={d.locations} value={sites} onChange={setSites} />
@@ -225,7 +222,7 @@ function AddSupervisorForm({ d, onClose }: { d: SettingsAnswer; onClose: () => v
         <Button type="button" variant="outline" className="h-12" disabled={add.isPending} onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" className="h-12" disabled={add.isPending} aria-busy={add.isPending || undefined}>
+        <Button type="submit" className="h-12" disabled={blocked} aria-busy={add.isPending || undefined}>
           {add.isPending ? 'Adding…' : 'Add supervisor'}
         </Button>
       </div>

@@ -11,6 +11,7 @@ export function PasswordInput({ className, ...props }: Omit<ComponentProps<typeo
       <Input {...props} type={shown ? 'text' : 'password'} className={cn(className, 'pr-14')} />
       <button
         type="button"
+        disabled={props.disabled}
         aria-label={shown ? 'Hide password' : 'Show password'}
         aria-pressed={shown}
         onClick={() => setShown((v) => !v)}
