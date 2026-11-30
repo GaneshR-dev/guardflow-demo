@@ -21,6 +21,16 @@ Template:
 
 ## Entries
 
+## 2026-11-29 · Simpler app text and confirm password (#55, #56) · Claude Code (fe-builder, design-reviewer) · feat/text-and-password
+- Request: remove or shorten long help texts, rename "Open from earlier days" (#55). Add "Confirm password" to forms that set a password (#56).
+- Decision (owner): the new section name is "Missed check-out".
+- Changed (#55): `screens/Attendance.tsx` ("Missed check-out", help text removed), `screens/sites/SiteSheet.tsx` (city hint and site ID text removed; title "Edit site" kept), `screens/sites/SiteScreen.tsx` ("Mark attendance"), `screens/settings/Activity.tsx` (help text removed), `screens/settings/AccessUser.tsx` (title "New password" with the name under it; "They must sign in again with the new password.").
+- Changed (#56): new `components/NewPasswordFields.tsx` and `lib/password.ts`, used in User access › New password and Add a supervisor. "Passwords do not match." shows when the confirm value is complete or after it loses focus; Save stays disabled until they match. The confirm value is not sent. `PasswordInput.tsx`: the show/hide button is disabled with the field. My profile has no password change.
+- Docs and tests: `docs/GLOSSARY.md` ("Missed check-out"), `docs/UI-GUIDE.md`, `tests/test_next_sites.py`, vitest updates.
+- Tests: vitest 298 passed (25 files). Lint, format, typecheck and build pass. `pytest tests/test_next_*.py`: 7 passed, 9 skipped (no Playwright). No backend change. Browser at 390 px with the real API: "Missed check-out" shows; the new password sheet shows the new title and text, and two different passwords show the error and disable "Set password". Nothing was saved.
+- Design review: 0 must fix; 1 should fix and 1 note fixed; 2 notes for the owner (below).
+- Open items: "Add a supervisor" still says "Tell them the password yourself." (not in #55). In "Edit site" the placeholder "Bengaluru - HSR Layout" does not show, so nothing tells the "City - Site" form. Merge after #63.
+
 ## 2026-11-29 · Usual shift hint in the guard sheet (#54) · Claude Code (pm, fe-builder, design-reviewer) · feat/add-guard-shift-hint
 - Request: "Add guard" has no shift choice. The PM decides if it is needed (issue #54).
 - Decision (pm agent, owner agreed): Option C. With "Usual shift for guards" on, the field shows as before. With it off and a site with shifts, one plain line tells where to turn it on. No field and no line for a site with no shifts or when the rules do not load. No backend change.

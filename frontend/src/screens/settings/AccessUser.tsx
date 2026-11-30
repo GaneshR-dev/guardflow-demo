@@ -7,13 +7,13 @@ import { ConfirmDialog } from '@/components/ConfirmDialog';
 import { EmptyState } from '@/components/EmptyState';
 import { ErrorBanner } from '@/components/ErrorBanner';
 import { LoadingRows } from '@/components/LoadingRows';
-import { PasswordInput } from '@/components/PasswordInput';
+import { NewPasswordFields } from '@/components/NewPasswordFields';
 import { ScreenError } from '@/components/ScreenError';
 import { Button } from '@/components/ui/button';
-import { Label } from '@/components/ui/label';
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from '@/components/ui/sheet';
 import { Page } from '@/layout/AppShell';
 import { api, ApiError, friendlyError, isApiError } from '@/lib/api';
+import { passwordsMatch } from '@/lib/password';
 import { toast } from '@/lib/toast';
 import { useSingleSubmit } from '@/lib/useSingleSubmit';
 import type { AccessChange, AccessUser as User, SettingsAnswer } from '@/types/api';
@@ -180,6 +180,7 @@ function PasswordSheet({ open, user, onClose }: { open: boolean; user: User; onC
 
 function PasswordForm({ user, onClose }: { user: User; onClose: () => void }) {
   const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
   const once = useSingleSubmit({ closesOnSuccess: true });
   const save = useMutation({
     mutationFn: () =>
@@ -192,39 +193,36 @@ function PasswordForm({ user, onClose }: { user: User; onClose: () => void }) {
       onClose();
     },
   });
+  const blocked = save.isPending || !passwordsMatch(password, confirm);
   const onSubmit = (e: FormEvent) => {
     e.preventDefault();
-    once(() => save.mutateAsync());
+    if (!blocked) once(() => save.mutateAsync());
   };
   return (
     <form onSubmit={onSubmit} className="flex flex-col gap-3.5 px-5 pb-6">
       <SheetHeader className="px-0 pt-5 pb-0">
-        <SheetTitle className="text-lg font-bold text-text">New password · {user.name}</SheetTitle>
+        <SheetTitle className="text-lg font-bold text-text">New password</SheetTitle>
+        <p className="text-[15px] font-semibold text-text">{user.name}</p>
         <SheetDescription className="text-sm text-muted-foreground">
-          {user.name} is signed out on each device and must use the new password. Tell them the password yourself.
+          They must sign in again with the new password.
         </SheetDescription>
       </SheetHeader>
       <ErrorBanner message={errorText(save.error)} />
-      <div className="flex flex-col gap-1.5">
-        <Label htmlFor="np-pw">New password</Label>
-        <PasswordInput
-          id="np-pw"
-          required
-          minLength={8}
-          maxLength={100}
-          autoComplete="new-password"
-          placeholder="At least 8 characters"
-          value={password}
-          disabled={save.isPending}
-          onChange={(e) => setPassword(e.target.value)}
-          className="h-12 rounded-xl border-line bg-field px-3.5 text-base"
-        />
-      </div>
+      <NewPasswordFields
+        id="np-pw"
+        label="New password"
+        password={password}
+        confirm={confirm}
+        onPassword={setPassword}
+        onConfirm={setConfirm}
+        disabled={save.isPending}
+        className="h-12 rounded-xl border-line bg-field px-3.5 text-base"
+      />
       <div className="mt-1 grid grid-cols-2 gap-2">
         <Button type="button" variant="outline" className="h-12" disabled={save.isPending} onClick={onClose}>
           Cancel
         </Button>
-        <Button type="submit" className="h-12" disabled={save.isPending} aria-busy={save.isPending || undefined}>
+        <Button type="submit" className="h-12" disabled={blocked} aria-busy={save.isPending || undefined}>
           {save.isPending ? 'Saving…' : 'Set password'}
         </Button>
       </div>

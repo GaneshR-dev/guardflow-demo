@@ -185,6 +185,16 @@ describe('User access', () => {
     await userEvent.type(within(sheet).getByLabelText('User ID'), 'sup.new');
     await userEvent.type(within(sheet).getByLabelText('Name'), 'New Sup');
     await userEvent.type(within(sheet).getByLabelText('Password'), 'test-pass-123');
+    const add = within(sheet).getByRole('button', { name: 'Add supervisor' });
+    expect(add).toBeDisabled();
+    await userEvent.type(within(sheet).getByLabelText('Confirm password'), 'test-pass-12');
+    expect(within(sheet).queryByText('Passwords do not match.')).not.toBeInTheDocument();
+    expect(add).toBeDisabled();
+    await userEvent.type(within(sheet).getByLabelText('Confirm password'), '4');
+    expect(within(sheet).getByText('Passwords do not match.')).toBeInTheDocument();
+    expect(add).toBeDisabled();
+    await userEvent.type(within(sheet).getByLabelText('Confirm password'), '{Backspace}3');
+    expect(within(sheet).queryByText('Passwords do not match.')).not.toBeInTheDocument();
     await userEvent.click(within(sheet).getByRole('checkbox', { name: /Whitefield/ }));
     await userEvent.dblClick(within(sheet).getByRole('button', { name: 'Add supervisor' }));
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
@@ -206,6 +216,7 @@ describe('User access', () => {
     await userEvent.type(within(sheet).getByLabelText('User ID'), 'supervisor.demo');
     await userEvent.type(within(sheet).getByLabelText('Name'), 'Dup');
     await userEvent.type(within(sheet).getByLabelText('Password'), 'test-pass-123');
+    await userEvent.type(within(sheet).getByLabelText('Confirm password'), 'test-pass-123');
     await userEvent.click(within(sheet).getByRole('button', { name: 'Add supervisor' }));
     expect(await within(sheet).findByRole('alert')).toHaveTextContent('User ID already exists');
     expect(within(sheet).getByLabelText('User ID')).toHaveValue('supervisor.demo');
@@ -230,17 +241,51 @@ describe('One user', () => {
     });
   });
 
-  test('set a new password', async () => {
+  test('set a new password: Save waits for a match; the confirm value is not sent', async () => {
     reply('POST /api/settings/access/supervisor.demo/password', { status: 200, body: {} });
     show('/settings/access/supervisor.demo');
     await userEvent.click(await screen.findByRole('button', { name: 'Set a new password' }));
-    const sheet = await screen.findByRole('dialog', { name: 'New password · Sup Demo' });
+    const sheet = await screen.findByRole('dialog', { name: 'New password' });
+    expect(sheet).toHaveTextContent('Sup Demo');
+    expect(sheet).toHaveTextContent('They must sign in again with the new password.');
+    const save = within(sheet).getByRole('button', { name: 'Set password' });
+    expect(save).toBeDisabled();
     await userEvent.type(within(sheet).getByLabelText('New password'), 'another-pass-1');
-    await userEvent.click(within(sheet).getByRole('button', { name: 'Set password' }));
+    expect(save).toBeDisabled();
+    const confirm = within(sheet).getByLabelText('Confirm password');
+    await userEvent.type(confirm, 'ano');
+    expect(within(sheet).queryByText('Passwords do not match.')).not.toBeInTheDocument();
+    expect(save).toBeDisabled();
+    await userEvent.tab();
+    expect(within(sheet).getByText('Passwords do not match.')).toBeInTheDocument();
+    await userEvent.clear(confirm);
+    await userEvent.type(confirm, 'another-pass-2');
+    expect(within(sheet).getByText('Passwords do not match.')).toBeInTheDocument();
+    expect(confirm).toHaveAttribute('aria-invalid', 'true');
+    expect(save).toBeDisabled();
+    await userEvent.click(save);
+    expect(calls('POST /api/settings/access/supervisor.demo/password')).toHaveLength(0);
+    await userEvent.clear(confirm);
+    await userEvent.type(confirm, 'another-pass-1');
+    expect(within(sheet).queryByText('Passwords do not match.')).not.toBeInTheDocument();
+    expect(save).toBeEnabled();
+    await userEvent.click(save);
     await waitFor(() => expect(screen.queryByRole('dialog')).not.toBeInTheDocument());
     expect(JSON.parse(calls('POST /api/settings/access/supervisor.demo/password')[0][1].body)).toEqual({
       password: 'another-pass-1',
     });
+  });
+
+  test('new password: each field has its own show/hide button', async () => {
+    show('/settings/access/supervisor.demo');
+    await userEvent.click(await screen.findByRole('button', { name: 'Set a new password' }));
+    const sheet = await screen.findByRole('dialog', { name: 'New password' });
+    const eyes = within(sheet).getAllByRole('button', { name: 'Show password' });
+    expect(eyes).toHaveLength(2);
+    await userEvent.click(eyes[1]);
+    expect(within(sheet).getByLabelText('Confirm password')).toHaveAttribute('type', 'text');
+    expect(within(sheet).getByLabelText('New password')).toHaveAttribute('type', 'password');
+    expect(within(sheet).getByRole('button', { name: 'Hide password' })).toBeInTheDocument();
   });
 
   test('disable access asks first', async () => {

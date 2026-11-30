@@ -316,11 +316,8 @@ export function Attendance() {
         ) : (
           <>
             {stale.length > 0 && (
-              <section aria-label="Open from earlier days" className="mt-3">
-                <h2 className="mb-1 text-base font-bold">Open from earlier days</h2>
-                <p className="mb-2.5 text-[13px] text-muted-foreground">
-                  These check-ins were not closed. Check out each guard. An admin can then correct the times.
-                </p>
+              <section aria-label="Missed check-out" className="mt-3">
+                <h2 className="mb-2.5 text-base font-bold">Missed check-out</h2>
                 <GuardList>
                   {stale.map((r) => (
                     <GuardCard

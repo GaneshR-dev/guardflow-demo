@@ -32,7 +32,6 @@ export function Activity() {
   else
     body = (
       <>
-        <p className="mb-3 text-[13px] text-muted-foreground">Newest first. A time correction always has a reason.</p>
         <ul className="flex flex-col gap-2.5">
           {audit.data.map((a, i) => (
             <li key={a.at + i} className="rounded-2xl border bg-card px-4 py-3">

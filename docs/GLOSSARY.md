@@ -21,6 +21,7 @@ The old app (`attendance-app.js`) does not change. Each screen gets these words 
 | Expected | Header count of guards with this usual shift before the shift starts, for example "11 expected". | due, planned |
 | Not started | Card status of a guard whose usual shift has not started yet. Grey, with an empty dot. | upcoming, pending |
 | No fixed shift | A guard with no usual shift. | — |
+| Missed check-out | On Attendance: a check-in from an earlier day that has no check-out. The guard must be checked out. | open from earlier days, not closed |
 | Available | On Attendance: guards with no check-in today who are not listed under a shift. | free, idle |
 | 2nd shift today | Tag on the second check-in of a guard on the same day ("2nd shift" in a report of a past day). | double shift, overtime |
 | No shift | A check-in from before the shifts were set. It has no shift. | — |

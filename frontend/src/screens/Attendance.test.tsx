@@ -233,7 +233,7 @@ describe('Attendance', () => {
       body: { employee_id: 'EMP9', name: 'Ravi Kumar', note: 'Closed the check-in left open since 2026-11-16.' },
     });
     show();
-    const stale = await screen.findByRole('region', { name: 'Open from earlier days' });
+    const stale = await screen.findByRole('region', { name: 'Missed check-out' });
     expect(stale).toHaveTextContent('Since Mon 16 Nov, 10:02 pm');
     await userEvent.click(within(stale).getByRole('button', { name: 'Check out Ravi Kumar' }));
     const dialog = await screen.findByRole('alertdialog', { name: 'Confirm check-out' });
