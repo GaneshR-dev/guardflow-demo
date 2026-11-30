@@ -80,6 +80,8 @@ export function Attendance() {
   const q = useDebounced(text.trim(), 300);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  // The usual shift that "Add guards" in an empty shift section gives the guard sheet (#53).
+  const [addShift, setAddShift] = useState('');
   const [editing, setEditing] = useState<AttendanceRecord | null>(null);
   const [blocked, setBlocked] = useState<unknown>(null);
   // The shift lists that the user folded or opened, by shift ID. A new load keeps them.
@@ -214,7 +216,9 @@ export function Attendance() {
       data && shifts?.length
         ? shiftSections({ rows: data.rows, shifts, usualShift, now: minutesInto(data.day, now) })
         : null;
-    const hasMatch = !!sections?.some((x) => filterItems(x.items, status, find).length);
+    // With no filter and no search, the shift sections show also when all are empty: each empty
+    // shift then shows "No guards in this shift yet." (#53).
+    const hasMatch = (status === 'all' && !find) || !!sections?.some((x) => filterItems(x.items, status, find).length);
     // The guards with an open check-in today. A checked-out card of such a guard has no "Check in".
     const atWork = new Set((data?.rows || []).filter((r) => r.status === 'checked_in').map((r) => r.employee_id));
     const stale = (data?.stale_open || []).filter(
@@ -365,6 +369,14 @@ export function Attendance() {
                 folds={folds}
                 onFold={(k, open) => setFolds((f) => ({ ...f, [k]: open }))}
                 card={sectionCard}
+                onAddGuards={
+                  admin
+                    ? (shiftId) => {
+                        setAddShift(shiftId);
+                        setAddOpen(true);
+                      }
+                    : undefined
+                }
               />
             ) : (
               <section aria-label="Guards at this site" className="mt-3">
@@ -506,7 +518,11 @@ export function Attendance() {
           <GuardSheet
             open={addOpen}
             site={{ id: site.id, name: shortLoc(site.name), shifts: list.data?.shifts ?? site.shifts }}
-            onClose={() => setAddOpen(false)}
+            defaultShift={addShift}
+            onClose={() => {
+              setAddOpen(false);
+              setAddShift('');
+            }}
             onSaved={() => {
               queryClient.invalidateQueries({ queryKey: ['employees'] });
               queryClient.invalidateQueries({ queryKey: ['attendance'] });

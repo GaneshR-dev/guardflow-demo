@@ -24,6 +24,9 @@ interface Props {
   sites?: Location[];
   // The first value of the site field when the sheet adds a guard ('' = no site yet).
   defaultSite?: string;
+  // The first usual shift when the sheet adds a guard (an empty shift section, #53). It is used
+  // only when it is a shift of the site, and sent only when the "Usual shift" field shows.
+  defaultShift?: string;
   onClose: () => void;
   onSaved: () => void;
   // Edit only: the "Disable guard" button. The caller asks for a confirmation.
@@ -44,14 +47,25 @@ export function GuardSheet(props: Props) {
   );
 }
 
-function GuardForm({ guard, site, sites = [], defaultSite = '', onClose, onSaved, onDisable }: Props) {
+function GuardForm({
+  guard,
+  site,
+  sites = [],
+  defaultSite = '',
+  defaultShift = '',
+  onClose,
+  onSaved,
+  onDisable,
+}: Props) {
   const editing = !!guard;
+  const startSite = site?.id ?? guard?.location_id ?? defaultSite;
+  const startShifts = (site ? site.shifts : sites.find((l) => l.id === startSite)?.shifts) || [];
   const start = {
     name: guard?.name ?? '',
     phone: guard?.phone ?? '',
-    site: site?.id ?? guard?.location_id ?? defaultSite,
+    site: startSite,
     // The usual shift. '' = "No fixed shift", the start value for a new guard.
-    shift: guard?.default_shift_id ?? '',
+    shift: guard ? (guard.default_shift_id ?? '') : startShifts.some((x) => x.id === defaultShift) ? defaultShift : '',
   };
   const [values, setValues] = useState(start);
   const changed =
