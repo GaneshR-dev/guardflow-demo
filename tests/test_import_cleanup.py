@@ -48,3 +48,33 @@ def test_an_alert_of_a_deleted_shift_is_removed_once_and_other_alerts_stay():
     assert "note-orphan-2" in alerts()
     with engine.begin() as c:
         c.execute(text("DELETE FROM demo_notifications WHERE id LIKE 'note-%'"))
+
+
+def test_import_route_is_closed_without_a_key(monkeypatch):
+    from demo_app import app
+    from fastapi.testclient import TestClient
+
+    client = TestClient(app)
+    login = client.post("/api/login", json={"username": "admin.demo", "password": "demo123"})
+    headers = {"Authorization": "Bearer " + login.json()["token"]}
+    with engine.begin() as c:
+        c.execute(text("DELETE FROM demo_reminder_keys WHERE name=:n"), {"n": demo_import.FLAG})
+    monkeypatch.delenv(demo_import.IMPORT_KEY_ENV, raising=False)
+    assert client.post("/api/admin/import-snapshot", headers=headers, json={}).status_code == 404
+    monkeypatch.setenv(demo_import.IMPORT_KEY_ENV, "test-key")
+    assert client.post("/api/admin/import-snapshot", headers=headers, json={}).status_code == 403
+    assert (
+        client.post("/api/admin/import-snapshot", headers={**headers, "X-Import-Key": "wrong"}, json={}).status_code
+        == 403
+    )
+    # With the key, the handler runs and refuses because the import already ran, so nothing is wiped.
+    with engine.begin() as c:
+        c.execute(
+            text("INSERT OR IGNORE INTO demo_reminder_keys (name,value) VALUES (:n,'1')"), {"n": demo_import.FLAG}
+        )
+    assert (
+        client.post("/api/admin/import-snapshot", headers={**headers, "X-Import-Key": "test-key"}, json={}).status_code
+        == 409
+    )
+    with engine.begin() as c:
+        c.execute(text("DELETE FROM demo_reminder_keys WHERE name=:n"), {"n": demo_import.FLAG})

@@ -6,6 +6,7 @@ The snapshot is sent by the operator over HTTPS and is never stored in the repo.
 
 from __future__ import annotations
 
+import os
 import secrets
 from datetime import datetime, timezone
 
@@ -40,6 +41,10 @@ RESET_ALSO = [
     "demo_notifications",
 ]
 FLAG = "live_import_done"
+# The import route stays closed unless this variable holds a key. Set it only on an instance that may
+# still be imported into, and send the same value in the X-Import-Key header. Without the variable the
+# route answers 404 and does nothing, so a live instance can never be wiped by a stray call.
+IMPORT_KEY_ENV = "IMPORT_KEY"
 
 
 def remove_other_sites() -> None:
@@ -145,6 +150,11 @@ def build_router(current_user):
 
     @router.post("/api/admin/import-snapshot")
     async def import_snapshot(request: Request, user=Depends(current_user)):
+        key = os.environ.get(IMPORT_KEY_ENV, "").strip()
+        if not key:
+            raise HTTPException(404, "Not Found")
+        if not secrets.compare_digest(request.headers.get("x-import-key", ""), key):
+            raise HTTPException(403, "Forbidden")
         if user["role"] != "admin":
             raise HTTPException(403, "Admins only")
         payload = await request.json()
